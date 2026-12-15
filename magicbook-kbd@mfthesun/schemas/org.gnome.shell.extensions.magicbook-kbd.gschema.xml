@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.magicbook-kbd" path="/org/gnome/shell/extensions/magicbook-kbd/">
+    <key name="kbd-auto-mode" type="b">
+      <default>false</default>
+      <summary>Keyboard backlight auto mode</summary>
+    </key>
+    <key name="top-off-active" type="b">
+      <default>false</default>
+      <summary>One-time 100% charge in progress</summary>
+    </key>
+    <key name="top-off-saved-start" type="i">
+      <default>-1</default>
+      <summary>Saved battery charge start threshold before one-time 100% charge</summary>
+    </key>
+    <key name="top-off-saved-end" type="i">
+      <default>-1</default>
+      <summary>Saved battery charge end threshold before one-time 100% charge</summary>
+    </key>
+    <key name="preferred-refresh-rate" type="i">
+      <default>0</default>
+      <summary>Preferred internal display refresh rate in Hz (0 to leave unchanged)</summary>
+    </key>
+    <key name="charge-start-threshold" type="i">
+      <default>-1</default>
+      <summary>Saved battery charge start threshold (-1 to leave unchanged)</summary>
+    </key>
+    <key name="charge-end-threshold" type="i">
+      <default>-1</default>
+      <summary>Saved battery charge end threshold (-1 to leave unchanged)</summary>
+    </key>
+    <key name="screen-auto-brightness" type="b">
+      <default>false</default>
+      <summary>Enable screen auto-brightness using HONOR response curve</summary>
+    </key>
+    <key name="show-kbd-tile" type="b">
+      <default>true</default>
+      <summary>Show Keyboard Quick Settings tile</summary>
+    </key>
+    <key name="show-laptop-tile" type="b">
+      <default>true</default>
+      <summary>Show Laptop Quick Settings tile</summary>
+    </key>
+    <key name="swap-tiles" type="b">
+      <default>false</default>
+      <summary>Place Laptop tile before Keyboard tile</summary>
+    </key>
+    <key name="hide-builtin-kbd-toggle" type="b">
+      <default>true</default>
+      <summary>Hide built-in GNOME keyboard backlight toggle</summary>
+    </key>
+    <key name="osd-enabled" type="b">
+      <default>true</default>
+      <summary>Show extension OSD notifications</summary>
+    </key>
+    <key name="suppress-builtin-kbd-osd" type="b">
+      <default>true</default>
+      <summary>Suppress duplicate built-in gsd-power keyboard OSD</summary>
+    </key>
+    <key name="show-kbd-timers" type="b">
+      <default>true</default>
+      <summary>Show keyboard backlight auto-off timers in menu</summary>
+    </key>
+    <key name="show-fn-lock" type="b">
+      <default>true</default>
+      <summary>Show Fn-Lock switch in Keyboard menu</summary>
+    </key>
+    <key name="show-refresh-rate" type="b">
+      <default>true</default>
+      <summary>Show refresh rate section in Laptop menu</summary>
+    </key>
+    <key name="show-screen-auto-brightness" type="b">
+      <default>true</default>
+      <summary>Show screen auto-brightness switch in Laptop menu</summary>
+    </key>
+    <key name="show-battery-presets" type="b">
+      <default>true</default>
+      <summary>Show battery protection presets in Laptop menu</summary>
+    </key>
+    <key name="show-fan-speeds" type="b">
+      <default>true</default>
+      <summary>Show fan speeds in Laptop menu</summary>
+    </key>
+    <key name="show-fans-in-subtitle" type="b">
+      <default>false</default>
+      <summary>Show fan RPMs in Laptop tile subtitle</summary>
+    </key>
+    <key name="show-battery-health" type="b">
+      <default>true</default>
+      <summary>Show battery health and cycle count in Laptop menu</summary>
+    </key>
+    <key name="kbd-lmb-action" type="s">
+      <default>'cycle-mode'</default>
+      <summary>Keyboard tile left-click action</summary>
+    </key>
+    <key name="kbd-rmb-action" type="s">
+      <default>'cycle-timeout'</default>
+      <summary>Keyboard tile right-click action</summary>
+    </key>
+    <key name="kbd-mmb-action" type="s">
+      <default>'toggle-fn-lock'</default>
+      <summary>Keyboard tile middle-click action</summary>
+    </key>
+    <key name="laptop-lmb-action" type="s">
+      <default>'cycle-battery'</default>
+      <summary>Laptop tile left-click action</summary>
+    </key>
+    <key name="laptop-rmb-action" type="s">
+      <default>'cycle-rate'</default>
+      <summary>Laptop tile right-click action</summary>
+    </key>
+    <key name="laptop-mmb-action" type="s">
+      <default>'toggle-top-off'</default>
+      <summary>Laptop tile middle-click action</summary>
+    </key>
+    <key name="kbd-skip-auto-in-cycle" type="b">
+      <default>false</default>
+      <summary>Skip Auto mode when cycling keyboard backlight</summary>
+    </key>
+    <key name="restore-refresh-rate" type="b">
+      <default>true</default>
+      <summary>Restore preferred refresh rate on login</summary>
+    </key>
+    <key name="restore-charge-thresholds" type="b">
+      <default>true</default>
+      <summary>Restore saved battery charge thresholds on login</summary>
+    </key>
+    <key name="screen-auto-min-brightness" type="i">
+      <range min="1" max="25"/>
+      <default>5</default>
+      <summary>Minimum screen auto-brightness percentage</summary>
+    </key>
+    <key name="screen-auto-speed" type="s">
+      <default>'normal'</default>
+      <summary>Screen auto-brightness response speed (fast, normal, smooth)</summary>
+    </key>
+    <key name="custom-battery-enabled" type="b">
+      <default>false</default>
+      <summary>Enable custom battery protection preset</summary>
+    </key>
+    <key name="custom-battery-start" type="i">
+      <range min="10" max="95"/>
+      <default>60</default>
+      <summary>Custom battery preset start threshold</summary>
+    </key>
+    <key name="custom-battery-end" type="i">
+      <range min="20" max="100"/>
+      <default>80</default>
+      <summary>Custom battery preset end threshold</summary>
+    </key>
+  </schema>
+</schemalist>
