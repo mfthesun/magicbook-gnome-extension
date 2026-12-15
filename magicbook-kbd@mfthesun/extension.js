@@ -722,6 +722,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
         this._settings = settings ?? null;
         this._openPrefs = openPrefs;
+        this._destroyed = false;
+        this._rebuilding = false;
+        this._cancellable = new Gio.Cancellable();
         this._rateRestored = false;
         this._displayState = null;
 
@@ -992,14 +995,14 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             null,
             Gio.DBusCallFlags.NONE,
             -1,
-            null,
+            this._cancellable,
             (_conn, res) => {
                 try {
                     Gio.DBus.system.call_finish(res);
                 } catch {
                     // Ignore if UPower threshold control is unavailable
                 }
-                if (onDone)
+                if (!this._destroyed && onDone)
                     onDone();
             }
         );
@@ -1207,8 +1210,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             null,
             Gio.DBusCallFlags.NONE,
             -1,
-            null,
+            this._cancellable,
             (_conn, res) => {
+                if (this._destroyed)
+                    return;
                 try {
                     const reply = Gio.DBus.session.call_finish(res);
                     const [serial, monitors, logicalMonitors] = reply.deepUnpack();
@@ -1349,8 +1354,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             null,
             Gio.DBusCallFlags.NONE,
             -1,
-            null,
+            this._cancellable,
             (_conn, res) => {
+                if (this._destroyed)
+                    return;
                 try {
                     Gio.DBus.session.call_finish(res);
                     if (!silent)
@@ -1549,6 +1556,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     }
 
     destroy() {
+        this._destroyed = true;
+        this._cancellable?.cancel();
         for (const id of this._settingsSignals ?? [])
             this._settings?.disconnect(id);
         this._settingsSignals = [];
@@ -1556,7 +1565,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             Gio.DBus.session.signal_unsubscribe(this._monitorsChangedId);
             this._monitorsChangedId = 0;
         }
-        this._stopScreenAutoBrightness(true);
+        this._stopScreenAutoBrightness(!this._rebuilding);
         this._stopFanTimer();
         this._stopTopOffWatch();
         super.destroy();
@@ -1614,6 +1623,8 @@ export default class MagicBookKbdExtension extends Extension {
 
     _rebuildIndicator() {
         if (this._indicator) {
+            if (this._indicator._controlToggle)
+                this._indicator._controlToggle._rebuilding = true;
             this._indicator.destroy();
             this._indicator = null;
         }
@@ -1623,6 +1634,7 @@ export default class MagicBookKbdExtension extends Extension {
 
     enable() {
         this._settings = this.getSettings();
+        this._extCancellable = new Gio.Cancellable();
         this._extSignals = [];
         this._hiddenBuiltins = [];
         this._applyBuiltinHidden();
@@ -1641,15 +1653,17 @@ export default class MagicBookKbdExtension extends Extension {
         this._ppMonitorId = 0;
         this._initPowerProfileOsd();
 
-        this._origShowAll = Main.osdWindowManager.showAll;
-        Main.osdWindowManager.showAll = (icon, label, level, maxLevel) => {
-            const iconStr = icon?.to_string?.() ?? '';
-            if ((this._settings?.get_boolean('suppress-builtin-kbd-osd') ?? true) &&
-                iconStr.includes('keyboard-brightness') && !label &&
-                level !== undefined && level !== null)
-                return;
-            return this._origShowAll.call(Main.osdWindowManager, icon, label, level, maxLevel);
-        };
+        if (typeof Main.osdWindowManager.showAll === 'function') {
+            this._origShowAll = Main.osdWindowManager.showAll;
+            Main.osdWindowManager.showAll = (icon, label, level, maxLevel) => {
+                const iconStr = icon?.to_string?.() ?? '';
+                if ((this._settings?.get_boolean('suppress-builtin-kbd-osd') ?? true) &&
+                    iconStr.includes('keyboard-brightness') && !label &&
+                    level !== undefined && level !== null)
+                    return;
+                return this._origShowAll.call(Main.osdWindowManager, icon, label, level, maxLevel);
+            };
+        }
     }
 
     _watchOsdFile(path) {
@@ -1680,8 +1694,10 @@ export default class MagicBookKbdExtension extends Extension {
             null,
             Gio.DBusCallFlags.NONE,
             -1,
-            null,
+            this._extCancellable,
             (_conn, res) => {
+                if (this._extCancellable?.is_cancelled())
+                    return;
                 try {
                     const reply = Gio.DBus.system.call_finish(res);
                     const [val] = reply.deepUnpack();
@@ -1720,6 +1736,8 @@ export default class MagicBookKbdExtension extends Extension {
     }
 
     disable() {
+        this._extCancellable?.cancel();
+        this._extCancellable = null;
         for (const id of this._extSignals ?? [])
             this._settings?.disconnect(id);
         this._extSignals = [];
