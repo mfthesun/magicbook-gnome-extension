@@ -167,18 +167,17 @@ const ALS_LADDERS = [
     [240.0, Infinity, 0],
 ];
 
-// Factory HONOR DRA-XX PROP_RESPONSE_CURVE from /dev/hidraw4: [lux, target (0..1)]
+// Perceptual GNOME brightness curve (0..1 on Main.brightnessManager.globalScale): [lux, target]
 const SCREEN_ALS_CURVE = [
-    [4, 0.05],
-    [100, 0.10],
-    [200, 0.20],
-    [300, 0.30],
-    [400, 0.40],
-    [500, 0.50],
-    [600, 0.60],
-    [750, 0.70],
-    [900, 0.80],
-    [1300, 1.00],
+    [0, 0.14],
+    [10, 0.20],
+    [25, 0.28],
+    [50, 0.36],
+    [100, 0.46],
+    [200, 0.58],
+    [400, 0.72],
+    [700, 0.86],
+    [1100, 1.00],
 ];
 
 const SCREEN_ALS_SPEEDS = {
@@ -746,6 +745,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._screenRampTimerId = 0;
         this._screenAlsEma = null;
         this._screenAlsTarget = -1.0;
+        this._screenAlsBias = 0.0;
+        this._lastWrittenScale = -1.0;
         this._syncingAls = false;
         this._settingsSignals = [];
 
@@ -831,7 +832,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._syncDisplay();
         this._syncFans();
         this._syncBatteryHealth();
-        if (this._alsSensor && Main.brightnessManager &&
+        if (this._alsSensor && Main.brightnessManager?.globalScale &&
             this._settings?.get_boolean('screen-auto-brightness'))
             this._setScreenAutoBrightness(true, false);
 
@@ -908,7 +909,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     }
 
     _syncAutoBrightVisibility() {
-        const show = this._alsSensor !== null && Main.brightnessManager != null &&
+        const show = this._alsSensor !== null && Main.brightnessManager?.globalScale != null &&
             (this._settings?.get_boolean('show-screen-auto-brightness') ?? true);
         this._autoBrightItem.visible = show;
     }
@@ -1071,7 +1072,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 this._setTopOff(!this._toppingOff);
             break;
         case 'toggle-auto-brightness':
-            if (this._alsSensor && Main.brightnessManager)
+            if (this._alsSensor && Main.brightnessManager?.globalScale)
                 this._setScreenAutoBrightness(!this._screenAlsEnabled, true);
             break;
         case 'open-menu':
@@ -1442,7 +1443,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         }
     }
 
-    _stopScreenAutoBrightness(resetTarget = true) {
+    _stopScreenAutoBrightness() {
         this._screenAlsEnabled = false;
         if (this._screenAlsTimerId) {
             GLib.source_remove(this._screenAlsTimerId);
@@ -1454,8 +1455,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         }
         this._screenAlsEma = null;
         this._screenAlsTarget = -1.0;
-        if (resetTarget && Main.brightnessManager)
-            Main.brightnessManager.autoBrightnessTarget = -1.0;
+        this._lastWrittenScale = -1.0;
     }
 
     _getScreenAlsCfg() {
@@ -1475,31 +1475,52 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             GLib.PRIORITY_DEFAULT, cfg.interval, () => this._tickScreenAls());
     }
 
+    _absorbUserBrightnessBias(scale) {
+        if (this._lastWrittenScale < 0)
+            return false;
+        const delta = scale.value - this._lastWrittenScale;
+        if (Math.abs(delta) < 0.015)
+            return false;
+        this._screenAlsBias = Math.clamp(this._screenAlsBias + delta, -0.4, 0.4);
+        this._screenAlsTarget = scale.value;
+        this._lastWrittenScale = scale.value;
+        return true;
+    }
+
     _rampScreenTarget(desired) {
         if (this._screenRampTimerId) {
             GLib.source_remove(this._screenRampTimerId);
             this._screenRampTimerId = 0;
         }
-        if (!Main.brightnessManager)
+        const scale = Main.brightnessManager?.globalScale;
+        if (!scale)
             return;
-        if (this._screenAlsTarget < 0) {
+        const start = scale.value;
+        if (Math.abs(desired - start) < 0.01) {
             this._screenAlsTarget = desired;
-            Main.brightnessManager.autoBrightnessTarget = desired;
+            scale.value = desired;
+            this._lastWrittenScale = desired;
             return;
         }
         const cfg = this._getScreenAlsCfg();
-        const start = this._screenAlsTarget;
         const steps = cfg.steps;
         let step = 0;
+        this._lastWrittenScale = start;
         this._screenRampTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, cfg.stepMs, () => {
-            if (!this._screenAlsEnabled || !Main.brightnessManager) {
+            if (!this._screenAlsEnabled || !Main.brightnessManager?.globalScale) {
+                this._screenRampTimerId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const curScale = Main.brightnessManager.globalScale;
+            if (this._absorbUserBrightnessBias(curScale)) {
                 this._screenRampTimerId = 0;
                 return GLib.SOURCE_REMOVE;
             }
             step++;
             const val = start + ((desired - start) * (step / steps));
             this._screenAlsTarget = val;
-            Main.brightnessManager.autoBrightnessTarget = val;
+            curScale.value = val;
+            this._lastWrittenScale = val;
             if (step >= steps) {
                 this._screenRampTimerId = 0;
                 return GLib.SOURCE_REMOVE;
@@ -1513,16 +1534,24 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._screenAlsTimerId = 0;
             return GLib.SOURCE_REMOVE;
         }
+        const scale = Main.brightnessManager?.globalScale;
+        if (!scale)
+            return GLib.SOURCE_CONTINUE;
+        if (!this._screenRampTimerId && this._absorbUserBrightnessBias(scale))
+            return GLib.SOURCE_CONTINUE;
+
         const raw = readFloat(this._alsSensor.rawPath, null);
         if (raw === null)
             return GLib.SOURCE_CONTINUE;
         const cfg = this._getScreenAlsCfg();
-        const minPct = this._settings?.get_int('screen-auto-min-brightness') ?? 5;
+        const minPct = this._settings?.get_int('screen-auto-min-brightness') ?? 12;
+        const minTarget = minPct / 100;
         const lux = Math.max(0, (raw + this._alsSensor.offset) * this._alsSensor.scale);
         this._screenAlsEma = this._screenAlsEma === null
             ? lux
             : (cfg.alpha * lux + (1 - cfg.alpha) * this._screenAlsEma);
-        const desired = luxToScreenTarget(this._screenAlsEma, minPct / 100);
+        const base = luxToScreenTarget(this._screenAlsEma, minTarget);
+        const desired = Math.clamp(base + this._screenAlsBias, minTarget, 1.0);
         if (this._screenAlsTarget < 0 || Math.abs(desired - this._screenAlsTarget) >= 0.025)
             this._rampScreenTarget(desired);
         return GLib.SOURCE_CONTINUE;
@@ -1538,18 +1567,20 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._syncingAls = false;
         }
         if (enable) {
-            if (!this._alsSensor || !Main.brightnessManager)
+            if (!this._alsSensor || !Main.brightnessManager?.globalScale)
                 return;
             this._disableGnomeAmbient();
-            if (fromUser && Main.brightnessManager.globalScale)
-                Main.brightnessManager.globalScale.value = 0.5;
+            if ('autoBrightnessTarget' in Main.brightnessManager)
+                Main.brightnessManager.autoBrightnessTarget = -1.0;
+            if (fromUser)
+                this._screenAlsBias = 0.0;
             this._screenAlsEnabled = true;
             this._tickScreenAls();
             this._restartScreenAlsTimer();
             if (fromUser)
                 showOsd('display-brightness-symbolic', STR.osdAutoBrightnessOn, this._settings);
         } else {
-            this._stopScreenAutoBrightness(true);
+            this._stopScreenAutoBrightness();
             if (fromUser)
                 showOsd('display-brightness-symbolic', STR.osdAutoBrightnessOff, this._settings);
         }
@@ -1565,7 +1596,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             Gio.DBus.session.signal_unsubscribe(this._monitorsChangedId);
             this._monitorsChangedId = 0;
         }
-        this._stopScreenAutoBrightness(!this._rebuilding);
+        this._stopScreenAutoBrightness();
         this._stopFanTimer();
         this._stopTopOffWatch();
         super.destroy();

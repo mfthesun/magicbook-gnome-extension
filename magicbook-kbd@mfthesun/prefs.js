@@ -287,7 +287,7 @@ export default class MagicBookPreferences extends ExtensionPreferences {
 
         const alsGroup = new Adw.PreferencesGroup({title: T.groupScreenAls});
         addSwitch(alsGroup, settings, 'screen-auto-brightness', T.screenAutoEnable);
-        const minRow = addSpin(alsGroup, settings, 'screen-auto-min-brightness', T.screenAutoMin, 1, 25);
+        const minRow = addSpin(alsGroup, settings, 'screen-auto-min-brightness', T.screenAutoMin, 5, 40);
         const speedRow = addCombo(alsGroup, settings, 'screen-auto-speed', T.screenAutoSpeed, SPEED_OPTIONS);
         settings.bind('screen-auto-brightness', minRow, 'sensitive', Gio.SettingsBindFlags.GET);
         settings.bind('screen-auto-brightness', speedRow, 'sensitive', Gio.SettingsBindFlags.GET);
