@@ -57,6 +57,14 @@
       <default>true</default>
       <summary>Suppress duplicate built-in gsd-power keyboard OSD</summary>
     </key>
+    <key name="osd-ac-power" type="b">
+      <default>true</default>
+      <summary>Show OSD notification when charger is connected or disconnected</summary>
+    </key>
+    <key name="osd-weak-charger" type="b">
+      <default>true</default>
+      <summary>Show OSD warning when battery discharges while connected to AC</summary>
+    </key>
     <key name="show-kbd-timers" type="b">
       <default>true</default>
       <summary>Show keyboard backlight auto-off timers in menu</summary>

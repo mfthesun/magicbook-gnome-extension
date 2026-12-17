@@ -31,6 +31,9 @@ const T = IS_RU ? {
     groupOsd: 'Уведомления (OSD)',
     osdEnabled: 'Показывать OSD-уведомления расширения',
     suppressBuiltinOsd: 'Подавлять дублирующий OSD подсветки GNOME',
+    osdAcPower: 'Подключение / отключение зарядки',
+    osdWeakCharger: 'Предупреждение о слабой зарядке',
+    osdWeakChargerSub: 'Если батарея разряжается при подключённом питании',
     groupKbdClicks: 'Плитка «Клавиатура»',
     groupLaptopClicks: 'Плитка «Ноутбук»',
     lmb: 'Левая кнопка (1 палец)',
@@ -87,6 +90,9 @@ const T = IS_RU ? {
     groupOsd: 'On-screen notifications (OSD)',
     osdEnabled: 'Show extension OSD notifications',
     suppressBuiltinOsd: 'Suppress duplicate GNOME keyboard OSD',
+    osdAcPower: 'Charger connected / disconnected',
+    osdWeakCharger: 'Weak charger warning',
+    osdWeakChargerSub: 'When battery discharges while plugged in',
     groupKbdClicks: 'Keyboard tile',
     groupLaptopClicks: 'Laptop tile',
     lmb: 'Left click (1 finger)',
@@ -149,7 +155,7 @@ const SPEED_OPTIONS = [
 
 const RESET_KEYS = [
     'show-kbd-tile', 'show-laptop-tile', 'swap-tiles', 'hide-builtin-kbd-toggle',
-    'osd-enabled', 'suppress-builtin-kbd-osd',
+    'osd-enabled', 'suppress-builtin-kbd-osd', 'osd-ac-power', 'osd-weak-charger',
     'show-kbd-timers', 'show-fn-lock', 'show-refresh-rate', 'show-screen-auto-brightness',
     'show-battery-presets', 'show-fan-speeds', 'show-fans-in-subtitle', 'show-battery-health',
     'kbd-lmb-action', 'kbd-rmb-action', 'kbd-mmb-action',
@@ -251,6 +257,10 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         const osdGroup = new Adw.PreferencesGroup({title: T.groupOsd});
         addSwitch(osdGroup, settings, 'osd-enabled', T.osdEnabled);
         addSwitch(osdGroup, settings, 'suppress-builtin-kbd-osd', T.suppressBuiltinOsd);
+        const acOsdRow = addSwitch(osdGroup, settings, 'osd-ac-power', T.osdAcPower);
+        const weakOsdRow = addSwitch(osdGroup, settings, 'osd-weak-charger', T.osdWeakCharger, T.osdWeakChargerSub);
+        settings.bind('osd-enabled', acOsdRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        settings.bind('osd-enabled', weakOsdRow, 'sensitive', Gio.SettingsBindFlags.GET);
         uiPage.add(osdGroup);
         window.add(uiPage);
 

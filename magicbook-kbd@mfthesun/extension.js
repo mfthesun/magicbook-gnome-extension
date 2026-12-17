@@ -67,6 +67,9 @@ const STR = IS_RU ? {
     osdPerf: 'Режим: производительный',
     osdBal: 'Режим: сбалансированный',
     osdSaver: 'Режим: энергосбережение',
+    osdAcPlugged: pct => `Питание от сети · ${pct}%`,
+    osdAcUnplugged: pct => `Работа от батареи · ${pct}%`,
+    osdWeakCharger: 'Слабая зарядка: батарея разряжается',
     fans: (f1, f2) => {
         if (f2 === null)
             return f1 === 0 ? 'Вентилятор: выключен' : `Вентилятор: ${f1} об/мин`;
@@ -130,6 +133,9 @@ const STR = IS_RU ? {
     osdPerf: 'Mode: Performance',
     osdBal: 'Mode: Balanced',
     osdSaver: 'Mode: Power Saver',
+    osdAcPlugged: pct => `AC connected · ${pct}%`,
+    osdAcUnplugged: pct => `On battery · ${pct}%`,
+    osdWeakCharger: 'Weak charger: battery discharging',
     fans: (f1, f2) => {
         if (f2 === null)
             return f1 === 0 ? 'Fan: Off' : `Fan: ${f1} RPM`;
@@ -1684,6 +1690,15 @@ export default class MagicBookKbdExtension extends Extension {
         this._ppMonitorId = 0;
         this._initPowerProfileOsd();
 
+        this._acUpowerClient = null;
+        this._acUpowerDev = null;
+        this._acClientSignalId = 0;
+        this._acDevSignalId = 0;
+        this._lastOnBattery = null;
+        this._weakChargerWarned = false;
+        this._weakChargerTimerId = 0;
+        this._initAcPowerOsd();
+
         if (typeof Main.osdWindowManager.showAll === 'function') {
             this._origShowAll = Main.osdWindowManager.showAll;
             Main.osdWindowManager.showAll = (icon, label, level, maxLevel) => {
@@ -1766,6 +1781,75 @@ export default class MagicBookKbdExtension extends Extension {
         );
     }
 
+    _initAcPowerOsd() {
+        try {
+            this._acUpowerClient = UPower.Client.new();
+            this._acUpowerDev = this._acUpowerClient.get_display_device();
+        } catch {
+            this._acUpowerClient = null;
+            this._acUpowerDev = null;
+            return;
+        }
+
+        this._lastOnBattery = this._acUpowerClient.on_battery;
+        this._acClientSignalId = this._acUpowerClient.connect('notify::on-battery', () => {
+            if (this._weakChargerTimerId) {
+                GLib.Source.remove(this._weakChargerTimerId);
+                this._weakChargerTimerId = 0;
+            }
+            this._weakChargerWarned = false;
+            const onBat = this._acUpowerClient.on_battery;
+            if (onBat === this._lastOnBattery)
+                return;
+            this._lastOnBattery = onBat;
+            if (this._settings?.get_boolean('osd-ac-power')) {
+                const pct = Math.round(this._acUpowerDev?.percentage ?? 0);
+                showOsd(
+                    onBat ? 'battery-good-symbolic' : 'battery-good-charging-symbolic',
+                    onBat ? STR.osdAcUnplugged(pct) : STR.osdAcPlugged(pct),
+                    this._settings
+                );
+            }
+            this._scheduleWeakChargerCheck();
+        });
+
+        if (this._acUpowerDev) {
+            this._acDevSignalId = this._acUpowerDev.connect('notify::state',
+                () => this._scheduleWeakChargerCheck());
+        }
+        this._scheduleWeakChargerCheck();
+    }
+
+    _scheduleWeakChargerCheck() {
+        if (!this._acUpowerClient || !this._acUpowerDev)
+            return;
+        const onAc = !this._acUpowerClient.on_battery;
+        const discharging = this._acUpowerDev.state === UPower.DeviceState.DISCHARGING;
+        if (!onAc || !discharging) {
+            if (this._weakChargerTimerId) {
+                GLib.Source.remove(this._weakChargerTimerId);
+                this._weakChargerTimerId = 0;
+            }
+            if (!onAc)
+                this._weakChargerWarned = false;
+            return;
+        }
+        if (this._weakChargerWarned || this._weakChargerTimerId)
+            return;
+
+        this._weakChargerTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 8, () => {
+            this._weakChargerTimerId = 0;
+            if (this._acUpowerClient && !this._acUpowerClient.on_battery &&
+                this._acUpowerDev?.state === UPower.DeviceState.DISCHARGING &&
+                !this._weakChargerWarned) {
+                this._weakChargerWarned = true;
+                if (this._settings?.get_boolean('osd-weak-charger'))
+                    showOsd('battery-caution-symbolic', STR.osdWeakCharger, this._settings);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     disable() {
         this._extCancellable?.cancel();
         this._extCancellable = null;
@@ -1780,6 +1864,20 @@ export default class MagicBookKbdExtension extends Extension {
             Gio.DBus.system.signal_unsubscribe(this._ppMonitorId);
             this._ppMonitorId = 0;
         }
+        if (this._weakChargerTimerId) {
+            GLib.Source.remove(this._weakChargerTimerId);
+            this._weakChargerTimerId = 0;
+        }
+        if (this._acUpowerClient && this._acClientSignalId)
+            this._acUpowerClient.disconnect(this._acClientSignalId);
+        if (this._acUpowerDev && this._acDevSignalId)
+            this._acUpowerDev.disconnect(this._acDevSignalId);
+        this._acClientSignalId = 0;
+        this._acDevSignalId = 0;
+        this._acUpowerDev = null;
+        this._acUpowerClient = null;
+        this._lastOnBattery = null;
+        this._weakChargerWarned = false;
         for (const mon of this._osdMonitors ?? [])
             mon.cancel();
         this._osdMonitors = [];
