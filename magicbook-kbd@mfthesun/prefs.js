@@ -22,15 +22,24 @@ const T = IS_RU ? {
     groupSections: 'Секции в меню',
     showKbdTimers: 'Таймеры автовыключения подсветки',
     showFnLock: 'Переключатель Fn-Lock',
+    showNumLock: 'Переключатель Num Lock',
     showRefreshRate: 'Частота обновления экрана',
+    showVrr: 'Переключатель VRR (переменная частота)',
+    showColorMode: 'Цветовой режим дисплея (sRGB / HDR)',
     showScreenAuto: 'Переключатель автояркости экрана',
+    showAudioPresets: 'Пресеты звука EasyEffects',
+    showCameraToggle: 'Переключатель веб-камеры',
     showBatteryPresets: 'Пресеты защиты батареи',
     showFanSpeeds: 'Обороты вентиляторов в меню',
     showFansSub: 'Показывать RPM в подзаголовке плитки',
+    showTemps: 'Температуры CPU и SSD',
+    showPowerWatts: 'Мощность зарядки / разряда (Вт)',
+    showAlsLux: 'Освещённость (люксы) в меню',
     showBatHealth: 'Состояние и циклы батареи',
     groupOsd: 'Уведомления (OSD)',
     osdEnabled: 'Показывать OSD-уведомления расширения',
     suppressBuiltinOsd: 'Подавлять дублирующий OSD подсветки GNOME',
+    osdNumLock: 'Переключение Num Lock',
     osdAcPower: 'Подключение / отключение зарядки',
     osdWeakCharger: 'Предупреждение о слабой зарядке',
     osdWeakChargerSub: 'Если батарея разряжается при подключённом питании',
@@ -43,8 +52,12 @@ const T = IS_RU ? {
     actTogglePower: 'Вкл / выкл подсветку',
     actCycleTimeout: 'Цикл таймера автовыключения',
     actToggleFnLock: 'Переключить Fn-Lock',
+    actToggleNumLock: 'Переключить Num Lock',
     actCycleBattery: 'Цикл защиты батареи',
     actCycleRate: 'Цикл частоты экрана',
+    actToggleVrr: 'Переключить VRR',
+    actToggleCamera: 'Переключить веб-камеру',
+    actCycleAudio: 'Цикл пресета звука',
     actToggleTopOff: 'Зарядить до 100% один раз',
     actToggleAutoBright: 'Автояркость экрана',
     actOpenMenu: 'Открыть меню',
@@ -53,6 +66,39 @@ const T = IS_RU ? {
     skipAutoCycle: 'Пропускать «Авто» в цикле подсветки',
     restoreRate: 'Восстанавливать частоту экрана при входе',
     restoreBattery: 'Восстанавливать пороги зарядки при входе',
+    groupPowerAuto: 'Автоматизация по питанию',
+    autoRatePower: 'Автосмена частоты экрана (сеть ↔ батарея)',
+    acRate: 'Частота от сети',
+    batRate: 'Частота от батареи',
+    rateAutoMax: 'Авто (максимум)',
+    rateAutoMin: 'Авто (минимум)',
+    hzOpt: r => `${r} Гц`,
+    autoProfilePower: 'Автосмена профиля питания (сеть ↔ батарея)',
+    acProfile: 'Профиль от сети',
+    batProfile: 'Профиль от батареи',
+    profKeep: 'Не менять',
+    profSaver: 'Энергосбережение',
+    profBalanced: 'Сбалансированный',
+    profPerf: 'Производительный',
+    pageDiag: 'Диагностика',
+    groupDiag: 'Оборудование и права доступа',
+    diagRefresh: 'Обновить',
+    diagKbd: 'Подсветка клавиатуры',
+    diagFnLock: 'Fn-Lock',
+    diagCharge: 'Защита батареи',
+    diagFans: 'Вентиляторы (hwmon)',
+    diagAls: 'Датчик освещённости (ALS)',
+    diagCam: 'Веб-камера',
+    diagAudio: 'Пресеты EasyEffects',
+    diagHelper: 'Служба honor-dra-helper',
+    diagRw: 'OK (чтение/запись)',
+    diagRo: 'Только чтение (нет udev-прав)',
+    diagMissing: 'Не найдено',
+    diagActive: 'Активна',
+    diagInactive: 'Не активна',
+    diagPresetsFound: n => `Найдено: ${n}`,
+    diagFansRpm: (f1, f2) => f2 !== null ? `${f1} / ${f2} об/мин` : `${f1} об/мин`,
+    diagLux: v => `${Math.round(v)} лк`,
     groupScreenAls: 'Автояркость экрана',
     screenAutoEnable: 'Включить автояркость экрана',
     screenAutoMin: 'Минимальная яркость (%)',
@@ -81,15 +127,24 @@ const T = IS_RU ? {
     groupSections: 'Menu sections',
     showKbdTimers: 'Keyboard auto-off timers',
     showFnLock: 'Fn-Lock switch',
+    showNumLock: 'Num Lock switch',
     showRefreshRate: 'Display refresh rate',
+    showVrr: 'Variable refresh rate (VRR) switch',
+    showColorMode: 'Display color mode (sRGB / HDR)',
     showScreenAuto: 'Screen auto-brightness switch',
+    showAudioPresets: 'EasyEffects audio presets',
+    showCameraToggle: 'Webcam toggle',
     showBatteryPresets: 'Battery protection presets',
     showFanSpeeds: 'Fan speeds in menu',
     showFansSub: 'Show RPM in tile subtitle',
+    showTemps: 'CPU and SSD temperatures',
+    showPowerWatts: 'Charge / discharge wattage (W)',
+    showAlsLux: 'Ambient light (lux) in menu',
     showBatHealth: 'Battery health and cycle count',
     groupOsd: 'On-screen notifications (OSD)',
     osdEnabled: 'Show extension OSD notifications',
     suppressBuiltinOsd: 'Suppress duplicate GNOME keyboard OSD',
+    osdNumLock: 'Num Lock toggle',
     osdAcPower: 'Charger connected / disconnected',
     osdWeakCharger: 'Weak charger warning',
     osdWeakChargerSub: 'When battery discharges while plugged in',
@@ -102,8 +157,12 @@ const T = IS_RU ? {
     actTogglePower: 'Toggle backlight on/off',
     actCycleTimeout: 'Cycle auto-off timer',
     actToggleFnLock: 'Toggle Fn-Lock',
+    actToggleNumLock: 'Toggle Num Lock',
     actCycleBattery: 'Cycle battery preset',
     actCycleRate: 'Cycle refresh rate',
+    actToggleVrr: 'Toggle VRR',
+    actToggleCamera: 'Toggle webcam',
+    actCycleAudio: 'Cycle audio preset',
     actToggleTopOff: 'Top off to 100% once',
     actToggleAutoBright: 'Screen auto-brightness',
     actOpenMenu: 'Open menu',
@@ -112,6 +171,39 @@ const T = IS_RU ? {
     skipAutoCycle: 'Skip Auto mode when cycling backlight',
     restoreRate: 'Restore refresh rate on login',
     restoreBattery: 'Restore battery thresholds on login',
+    groupPowerAuto: 'Power-state automation',
+    autoRatePower: 'Auto-switch refresh rate (AC ↔ battery)',
+    acRate: 'Refresh rate on AC',
+    batRate: 'Refresh rate on battery',
+    rateAutoMax: 'Auto (highest)',
+    rateAutoMin: 'Auto (lowest)',
+    hzOpt: r => `${r} Hz`,
+    autoProfilePower: 'Auto-switch power profile (AC ↔ battery)',
+    acProfile: 'Profile on AC',
+    batProfile: 'Profile on battery',
+    profKeep: 'Keep current',
+    profSaver: 'Power Saver',
+    profBalanced: 'Balanced',
+    profPerf: 'Performance',
+    pageDiag: 'Diagnostics',
+    groupDiag: 'Hardware and permissions',
+    diagRefresh: 'Refresh',
+    diagKbd: 'Keyboard backlight',
+    diagFnLock: 'Fn-Lock',
+    diagCharge: 'Battery protection',
+    diagFans: 'Fans (hwmon)',
+    diagAls: 'Ambient light sensor (ALS)',
+    diagCam: 'Webcam',
+    diagAudio: 'EasyEffects presets',
+    diagHelper: 'honor-dra-helper service',
+    diagRw: 'OK (read/write)',
+    diagRo: 'Read-only (check udev)',
+    diagMissing: 'Not found',
+    diagActive: 'Active',
+    diagInactive: 'Inactive',
+    diagPresetsFound: n => `Found: ${n}`,
+    diagFansRpm: (f1, f2) => f2 !== null ? `${f1} / ${f2} RPM` : `${f1} RPM`,
+    diagLux: v => `${Math.round(v)} lux`,
     groupScreenAls: 'Screen auto-brightness',
     screenAutoEnable: 'Enable screen auto-brightness',
     screenAutoMin: 'Minimum brightness (%)',
@@ -134,6 +226,7 @@ const KBD_ACTIONS = [
     ['toggle-power', T.actTogglePower],
     ['cycle-timeout', T.actCycleTimeout],
     ['toggle-fn-lock', T.actToggleFnLock],
+    ['toggle-num-lock', T.actToggleNumLock],
     ['open-menu', T.actOpenMenu],
     ['none', T.actNone],
 ];
@@ -141,6 +234,9 @@ const KBD_ACTIONS = [
 const LAPTOP_ACTIONS = [
     ['cycle-battery', T.actCycleBattery],
     ['cycle-rate', T.actCycleRate],
+    ['toggle-vrr', T.actToggleVrr],
+    ['toggle-camera', T.actToggleCamera],
+    ['cycle-audio-preset', T.actCycleAudio],
     ['toggle-top-off', T.actToggleTopOff],
     ['toggle-auto-brightness', T.actToggleAutoBright],
     ['open-menu', T.actOpenMenu],
@@ -153,14 +249,43 @@ const SPEED_OPTIONS = [
     ['smooth', T.speedSmooth],
 ];
 
+const AC_RATE_OPTIONS = [
+    [0, T.rateAutoMax],
+    [165, T.hzOpt(165)],
+    [120, T.hzOpt(120)],
+    [60, T.hzOpt(60)],
+];
+
+const BAT_RATE_OPTIONS = [
+    [0, T.rateAutoMin],
+    [60, T.hzOpt(60)],
+    [120, T.hzOpt(120)],
+];
+
+const AC_PROFILE_OPTIONS = [
+    ['keep', T.profKeep],
+    ['balanced', T.profBalanced],
+    ['performance', T.profPerf],
+];
+
+const BAT_PROFILE_OPTIONS = [
+    ['keep', T.profKeep],
+    ['power-saver', T.profSaver],
+    ['balanced', T.profBalanced],
+];
+
 const RESET_KEYS = [
     'show-kbd-tile', 'show-laptop-tile', 'swap-tiles', 'hide-builtin-kbd-toggle',
-    'osd-enabled', 'suppress-builtin-kbd-osd', 'osd-ac-power', 'osd-weak-charger',
-    'show-kbd-timers', 'show-fn-lock', 'show-refresh-rate', 'show-screen-auto-brightness',
-    'show-battery-presets', 'show-fan-speeds', 'show-fans-in-subtitle', 'show-battery-health',
+    'osd-enabled', 'suppress-builtin-kbd-osd', 'osd-num-lock', 'osd-ac-power', 'osd-weak-charger',
+    'show-kbd-timers', 'show-fn-lock', 'show-num-lock', 'show-refresh-rate', 'show-vrr',
+    'show-color-mode', 'show-screen-auto-brightness', 'show-audio-presets', 'show-camera-toggle',
+    'show-battery-presets', 'show-fan-speeds', 'show-fans-in-subtitle', 'show-temps',
+    'show-power-watts', 'show-als-lux', 'show-battery-health',
     'kbd-lmb-action', 'kbd-rmb-action', 'kbd-mmb-action',
     'laptop-lmb-action', 'laptop-rmb-action', 'laptop-mmb-action',
     'kbd-skip-auto-in-cycle', 'restore-refresh-rate', 'restore-charge-thresholds',
+    'auto-refresh-rate-on-power', 'ac-refresh-rate', 'battery-refresh-rate',
+    'auto-power-profile-on-power', 'ac-power-profile', 'battery-power-profile',
     'screen-auto-brightness', 'screen-auto-min-brightness', 'screen-auto-speed',
     'custom-battery-enabled', 'custom-battery-start', 'custom-battery-end',
 ];
@@ -207,6 +332,39 @@ function addCombo(group, settings, key, title, options) {
     return row;
 }
 
+function addIntCombo(group, settings, key, title, options) {
+    const model = new Gtk.StringList();
+    for (const [, label] of options)
+        model.append(label);
+
+    const row = new Adw.ComboRow({title, model});
+    let syncing = false;
+
+    const syncFromSettings = () => {
+        syncing = true;
+        try {
+            const val = settings.get_int(key);
+            const idx = options.findIndex(([id]) => id === val);
+            row.selected = idx >= 0 ? idx : 0;
+        } finally {
+            syncing = false;
+        }
+    };
+
+    syncFromSettings();
+    row.connect('notify::selected', () => {
+        if (syncing)
+            return;
+        const entry = options[row.selected];
+        if (entry && settings.get_int(key) !== entry[0])
+            settings.set_int(key, entry[0]);
+    });
+    const sigId = settings.connect(`changed::${key}`, syncFromSettings);
+    row.connect('destroy', () => settings.disconnect(sigId));
+    group.add(row);
+    return row;
+}
+
 function addSpin(group, settings, key, title, min, max, step = 1) {
     const adj = new Gtk.Adjustment({
         lower: min,
@@ -221,10 +379,139 @@ function addSpin(group, settings, key, title, min, max, step = 1) {
     return row;
 }
 
+function fileExists(path) {
+    return GLib.file_test(path, GLib.FileTest.EXISTS);
+}
+
+function readText(path, fallback = '') {
+    try {
+        const [, bytes] = GLib.file_get_contents(path);
+        return new TextDecoder().decode(bytes).trim();
+    } catch {
+        return fallback;
+    }
+}
+
+function listSubdirs(dirPath) {
+    const dirs = [];
+    try {
+        const dir = Gio.File.new_for_path(dirPath);
+        const iter = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+        let info;
+        while ((info = iter.next_file(null)) !== null)
+            dirs.push(`${dirPath}/${info.get_name()}`);
+    } catch {
+        // Directory not present
+    }
+    return dirs;
+}
+
+function isWritable(path) {
+    try {
+        const info = Gio.File.new_for_path(path).query_info(
+            'access::can-write', Gio.FileQueryInfoFlags.NONE, null);
+        return info.get_attribute_boolean('access::can-write');
+    } catch {
+        return false;
+    }
+}
+
+function setStatusLabel(label, text, kind) {
+    label.label = text;
+    for (const cls of ['success', 'warning', 'dim-label'])
+        label.remove_css_class(cls);
+    label.add_css_class(kind);
+}
+
+function makeDiagRow(group, title, subtitle = null) {
+    const row = new Adw.ActionRow({title});
+    if (subtitle)
+        row.subtitle = subtitle;
+    const label = new Gtk.Label({valign: Gtk.Align.CENTER});
+    label.add_css_class('dim-label');
+    row.add_suffix(label);
+    group.add(row);
+    return {row, label};
+}
+
+function checkSysfsRw(path) {
+    if (!fileExists(path))
+        return {text: T.diagMissing, kind: 'dim-label'};
+    return isWritable(path)
+        ? {text: T.diagRw, kind: 'success'}
+        : {text: T.diagRo, kind: 'warning'};
+}
+
+function probeDiagFans() {
+    for (const hwDir of listSubdirs('/sys/class/hwmon')) {
+        const name = readText(`${hwDir}/name`);
+        if ((name === 'huawei_wmi' || name === 'honor_fmi') && fileExists(`${hwDir}/fan1_input`)) {
+            const f1 = parseInt(readText(`${hwDir}/fan1_input`, '0'), 10);
+            const f2Path = `${hwDir}/fan2_input`;
+            const f2 = fileExists(f2Path) ? parseInt(readText(f2Path, '0'), 10) : null;
+            return {text: T.diagFansRpm(Number.isNaN(f1) ? 0 : f1, f2), kind: 'success'};
+        }
+    }
+    return {text: T.diagMissing, kind: 'dim-label'};
+}
+
+function probeDiagAls() {
+    for (const devDir of listSubdirs('/sys/bus/iio/devices')) {
+        const name = readText(`${devDir}/name`);
+        if (name.toLowerCase().includes('als') && fileExists(`${devDir}/in_illuminance_raw`)) {
+            const raw = parseFloat(readText(`${devDir}/in_illuminance_raw`, '0'));
+            const scale = parseFloat(readText(`${devDir}/in_illuminance_scale`, '1')) || 1;
+            const offset = parseFloat(readText(`${devDir}/in_illuminance_offset`, '0')) || 0;
+            const lux = Number.isNaN(raw) ? 0 : Math.max(0, (raw + offset) * scale);
+            return {text: T.diagLux(lux), kind: 'success'};
+        }
+    }
+    return {text: T.diagMissing, kind: 'dim-label'};
+}
+
+function probeDiagCamera() {
+    let fallback = null;
+    for (const devDir of listSubdirs('/sys/bus/usb/devices')) {
+        const base = devDir.split('/').pop() ?? '';
+        if (base.includes(':'))
+            continue;
+        const vid = readText(`${devDir}/idVendor`);
+        if (!vid || vid === '1d6b' || !fileExists(`${devDir}/authorized`))
+            continue;
+        const pid = readText(`${devDir}/idProduct`);
+        const product = readText(`${devDir}/product`);
+        if (vid.toLowerCase() === '3277' && pid.toLowerCase() === '009f')
+            return checkSysfsRw(`${devDir}/authorized`);
+        if (!fallback && /camera|webcam/i.test(product))
+            fallback = checkSysfsRw(`${devDir}/authorized`);
+    }
+    return fallback ?? {text: T.diagMissing, kind: 'dim-label'};
+}
+
+function probeDiagAudio() {
+    const home = GLib.get_home_dir();
+    const names = [
+        'Honor MagicBook Pro 16 Reconstructed - Standard.json',
+        'Honor MagicBook Pro 16 Reconstructed - Cinema.json',
+        'Honor MagicBook Pro 16 Reconstructed - Music.json',
+        'Honor MagicBook Pro 16 Reconstructed - Night.json',
+    ];
+    for (const dir of [
+        `${home}/.var/app/com.github.wwmm.easyeffects/data/easyeffects/output`,
+        `${GLib.get_user_data_dir()}/easyeffects/output`,
+        `${GLib.get_user_config_dir()}/easyeffects/output`,
+    ]) {
+        const count = names.filter(n => fileExists(`${dir}/${n}`)).length;
+        if (count > 0)
+            return {text: T.diagPresetsFound(count), kind: 'success'};
+    }
+    return {text: T.diagMissing, kind: 'dim-label'};
+}
+
 export default class MagicBookPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_default_size(560, 640);
+        window.set_default_size(600, 680);
 
         // Page 1: Interface
         const uiPage = new Adw.PreferencesPage({
@@ -242,23 +529,36 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         const sectionsGroup = new Adw.PreferencesGroup({title: T.groupSections});
         const kbdTimersRow = addSwitch(sectionsGroup, settings, 'show-kbd-timers', T.showKbdTimers);
         const fnLockRow = addSwitch(sectionsGroup, settings, 'show-fn-lock', T.showFnLock);
+        const numLockRow = addSwitch(sectionsGroup, settings, 'show-num-lock', T.showNumLock);
         const refreshRateRow = addSwitch(sectionsGroup, settings, 'show-refresh-rate', T.showRefreshRate);
+        const vrrRow = addSwitch(sectionsGroup, settings, 'show-vrr', T.showVrr);
+        const colorModeRow = addSwitch(sectionsGroup, settings, 'show-color-mode', T.showColorMode);
         const screenAutoRow = addSwitch(sectionsGroup, settings, 'show-screen-auto-brightness', T.showScreenAuto);
+        const audioRow = addSwitch(sectionsGroup, settings, 'show-audio-presets', T.showAudioPresets);
+        const cameraRow = addSwitch(sectionsGroup, settings, 'show-camera-toggle', T.showCameraToggle);
         const batPresetsRow = addSwitch(sectionsGroup, settings, 'show-battery-presets', T.showBatteryPresets);
         const fanSpeedsRow = addSwitch(sectionsGroup, settings, 'show-fan-speeds', T.showFanSpeeds);
         const fansSubRow = addSwitch(sectionsGroup, settings, 'show-fans-in-subtitle', T.showFansSub);
+        const tempsRow = addSwitch(sectionsGroup, settings, 'show-temps', T.showTemps);
+        const wattsRow = addSwitch(sectionsGroup, settings, 'show-power-watts', T.showPowerWatts);
+        const luxRow = addSwitch(sectionsGroup, settings, 'show-als-lux', T.showAlsLux);
         const batHealthRow = addSwitch(sectionsGroup, settings, 'show-battery-health', T.showBatHealth);
-        for (const row of [kbdTimersRow, fnLockRow])
+        for (const row of [kbdTimersRow, fnLockRow, numLockRow])
             settings.bind('show-kbd-tile', row, 'sensitive', Gio.SettingsBindFlags.GET);
-        for (const row of [refreshRateRow, screenAutoRow, batPresetsRow, fanSpeedsRow, fansSubRow, batHealthRow])
+        for (const row of [
+            refreshRateRow, vrrRow, colorModeRow, screenAutoRow, audioRow, cameraRow,
+            batPresetsRow, fanSpeedsRow, fansSubRow, tempsRow, wattsRow, luxRow, batHealthRow,
+        ])
             settings.bind('show-laptop-tile', row, 'sensitive', Gio.SettingsBindFlags.GET);
         uiPage.add(sectionsGroup);
 
         const osdGroup = new Adw.PreferencesGroup({title: T.groupOsd});
         addSwitch(osdGroup, settings, 'osd-enabled', T.osdEnabled);
         addSwitch(osdGroup, settings, 'suppress-builtin-kbd-osd', T.suppressBuiltinOsd);
+        const numOsdRow = addSwitch(osdGroup, settings, 'osd-num-lock', T.osdNumLock);
         const acOsdRow = addSwitch(osdGroup, settings, 'osd-ac-power', T.osdAcPower);
         const weakOsdRow = addSwitch(osdGroup, settings, 'osd-weak-charger', T.osdWeakCharger, T.osdWeakChargerSub);
+        settings.bind('osd-enabled', numOsdRow, 'sensitive', Gio.SettingsBindFlags.GET);
         settings.bind('osd-enabled', acOsdRow, 'sensitive', Gio.SettingsBindFlags.GET);
         settings.bind('osd-enabled', weakOsdRow, 'sensitive', Gio.SettingsBindFlags.GET);
         uiPage.add(osdGroup);
@@ -294,6 +594,19 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         addSwitch(restoreGroup, settings, 'restore-refresh-rate', T.restoreRate);
         addSwitch(restoreGroup, settings, 'restore-charge-thresholds', T.restoreBattery);
         behaviorPage.add(restoreGroup);
+
+        const powerAutoGroup = new Adw.PreferencesGroup({title: T.groupPowerAuto});
+        addSwitch(powerAutoGroup, settings, 'auto-refresh-rate-on-power', T.autoRatePower);
+        const acRateRow = addIntCombo(powerAutoGroup, settings, 'ac-refresh-rate', T.acRate, AC_RATE_OPTIONS);
+        const batRateRow = addIntCombo(powerAutoGroup, settings, 'battery-refresh-rate', T.batRate, BAT_RATE_OPTIONS);
+        settings.bind('auto-refresh-rate-on-power', acRateRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        settings.bind('auto-refresh-rate-on-power', batRateRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        addSwitch(powerAutoGroup, settings, 'auto-power-profile-on-power', T.autoProfilePower);
+        const acProfRow = addCombo(powerAutoGroup, settings, 'ac-power-profile', T.acProfile, AC_PROFILE_OPTIONS);
+        const batProfRow = addCombo(powerAutoGroup, settings, 'battery-power-profile', T.batProfile, BAT_PROFILE_OPTIONS);
+        settings.bind('auto-power-profile-on-power', acProfRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        settings.bind('auto-power-profile-on-power', batProfRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        behaviorPage.add(powerAutoGroup);
 
         const alsGroup = new Adw.PreferencesGroup({title: T.groupScreenAls});
         addSwitch(alsGroup, settings, 'screen-auto-brightness', T.screenAutoEnable);
@@ -337,5 +650,89 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         behaviorPage.add(resetGroup);
 
         window.add(behaviorPage);
+
+        // Page 4: Diagnostics
+        const diagPage = new Adw.PreferencesPage({
+            title: T.pageDiag,
+            icon_name: 'dialog-information-symbolic',
+        });
+        const refreshBtn = new Gtk.Button({
+            label: T.diagRefresh,
+            valign: Gtk.Align.CENTER,
+        });
+        const diagGroup = new Adw.PreferencesGroup({
+            title: T.groupDiag,
+            header_suffix: refreshBtn,
+        });
+        const diagKbd = makeDiagRow(diagGroup, T.diagKbd, '/sys/class/leds/platform::kbd_backlight');
+        const diagFnLock = makeDiagRow(diagGroup, T.diagFnLock, '/sys/devices/platform/huawei-wmi/fn_lock_state');
+        const diagCharge = makeDiagRow(diagGroup, T.diagCharge, '/sys/devices/platform/huawei-wmi/charge_control_thresholds');
+        const diagFans = makeDiagRow(diagGroup, T.diagFans);
+        const diagAls = makeDiagRow(diagGroup, T.diagAls);
+        const diagCam = makeDiagRow(diagGroup, T.diagCam);
+        const diagAudio = makeDiagRow(diagGroup, T.diagAudio);
+        const diagHelper = makeDiagRow(diagGroup, T.diagHelper, 'honor-dra-helper.service');
+        const diagCancellable = new Gio.Cancellable();
+        window.connect('close-request', () => {
+            diagCancellable.cancel();
+            return false;
+        });
+
+        const refreshDiag = () => {
+            const ledDir = '/sys/class/leds/platform::kbd_backlight';
+            const kbdRes = checkSysfsRw(`${ledDir}/brightness`);
+            const extras = [];
+            if (fileExists(`${ledDir}/auto_mode`))
+                extras.push('auto_mode');
+            if (fileExists(`${ledDir}/stop_timeout`))
+                extras.push('stop_timeout');
+            diagKbd.row.subtitle = extras.length > 0 ? `${ledDir} (${extras.join(', ')})` : ledDir;
+            setStatusLabel(diagKbd.label, kbdRes.text, kbdRes.kind);
+
+            const fnRes = checkSysfsRw('/sys/devices/platform/huawei-wmi/fn_lock_state');
+            setStatusLabel(diagFnLock.label, fnRes.text, fnRes.kind);
+
+            const chRes = checkSysfsRw('/sys/devices/platform/huawei-wmi/charge_control_thresholds');
+            setStatusLabel(diagCharge.label, chRes.text, chRes.kind);
+
+            const fansRes = probeDiagFans();
+            setStatusLabel(diagFans.label, fansRes.text, fansRes.kind);
+
+            const alsRes = probeDiagAls();
+            setStatusLabel(diagAls.label, alsRes.text, alsRes.kind);
+
+            const camRes = probeDiagCamera();
+            setStatusLabel(diagCam.label, camRes.text, camRes.kind);
+
+            const audioRes = probeDiagAudio();
+            setStatusLabel(diagAudio.label, audioRes.text, audioRes.kind);
+
+            try {
+                const proc = Gio.Subprocess.new(
+                    ['systemctl', 'is-active', 'honor-dra-helper.service'],
+                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
+                );
+                proc.communicate_utf8_async(null, diagCancellable, (p, res) => {
+                    try {
+                        const [, stdout] = p.communicate_utf8_finish(res);
+                        const active = (stdout ?? '').trim() === 'active';
+                        setStatusLabel(
+                            diagHelper.label,
+                            active ? T.diagActive : T.diagInactive,
+                            active ? 'success' : 'dim-label'
+                        );
+                    } catch {
+                        // Cancelled or unavailable
+                    }
+                });
+            } catch {
+                setStatusLabel(diagHelper.label, T.diagMissing, 'dim-label');
+            }
+        };
+
+        refreshBtn.connect('clicked', refreshDiag);
+        refreshDiag();
+        diagPage.add(diagGroup);
+        window.add(diagPage);
     }
 }

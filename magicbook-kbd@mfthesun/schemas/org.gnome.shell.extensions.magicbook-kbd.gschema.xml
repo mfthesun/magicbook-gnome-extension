@@ -156,5 +156,67 @@
       <default>80</default>
       <summary>Custom battery preset end threshold</summary>
     </key>
+    <key name="show-num-lock" type="b">
+      <default>true</default>
+      <summary>Show Num Lock switch in Keyboard menu</summary>
+    </key>
+    <key name="osd-num-lock" type="b">
+      <default>true</default>
+      <summary>Show OSD notification when Num Lock state changes</summary>
+    </key>
+    <key name="show-vrr" type="b">
+      <default>true</default>
+      <summary>Show VRR toggle in Laptop menu</summary>
+    </key>
+    <key name="show-color-mode" type="b">
+      <default>true</default>
+      <summary>Show display color mode submenu in Laptop menu</summary>
+    </key>
+    <key name="show-audio-presets" type="b">
+      <default>true</default>
+      <summary>Show EasyEffects audio preset submenu in Laptop menu</summary>
+    </key>
+    <key name="show-camera-toggle" type="b">
+      <default>true</default>
+      <summary>Show webcam toggle in Laptop menu</summary>
+    </key>
+    <key name="show-temps" type="b">
+      <default>true</default>
+      <summary>Show CPU and SSD temperatures in Laptop menu</summary>
+    </key>
+    <key name="show-power-watts" type="b">
+      <default>true</default>
+      <summary>Show battery charge/discharge wattage in Laptop menu</summary>
+    </key>
+    <key name="show-als-lux" type="b">
+      <default>false</default>
+      <summary>Show ambient light sensor lux reading in Laptop menu</summary>
+    </key>
+    <key name="auto-refresh-rate-on-power" type="b">
+      <default>false</default>
+      <summary>Automatically switch display refresh rate on AC/battery change</summary>
+    </key>
+    <key name="ac-refresh-rate" type="i">
+      <range min="0" max="360"/>
+      <default>0</default>
+      <summary>Target refresh rate on AC (0 for highest available)</summary>
+    </key>
+    <key name="battery-refresh-rate" type="i">
+      <range min="0" max="360"/>
+      <default>60</default>
+      <summary>Target refresh rate on battery (0 for lowest available)</summary>
+    </key>
+    <key name="auto-power-profile-on-power" type="b">
+      <default>false</default>
+      <summary>Automatically switch power profile on AC/battery change</summary>
+    </key>
+    <key name="ac-power-profile" type="s">
+      <default>'balanced'</default>
+      <summary>Target power profile on AC (keep, balanced, performance)</summary>
+    </key>
+    <key name="battery-power-profile" type="s">
+      <default>'power-saver'</default>
+      <summary>Target power profile on battery (keep, power-saver, balanced)</summary>
+    </key>
   </schema>
 </schemalist>

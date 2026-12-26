@@ -1,5 +1,6 @@
 'use strict';
 
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -42,13 +43,39 @@ const STR = IS_RU ? {
     fnLock: 'Fn-Lock',
     osdFnLockOn: 'Fn-Lock: включён',
     osdFnLockOff: 'Fn-Lock: выключен',
+    numLock: 'Num Lock',
+    osdNumLockOn: 'Num Lock: включён',
+    osdNumLockOff: 'Num Lock: выключен',
     magicbookTitle: 'Ноутбук',
     rateHeader: 'Частота экрана',
     hz: r => `${r} Гц`,
     osdRate: r => `Экран: ${r} Гц`,
+    vrr: 'Переменная частота (VRR)',
+    osdVrrOn: 'VRR: включена',
+    osdVrrOff: 'VRR: выключена',
+    colorMode: 'Цветовой режим',
+    colorModeLabel: name => `Цветовой режим: ${name}`,
+    colorStandard: 'Стандартный (sRGB)',
+    colorSdrNative: 'Насыщенный (SDR)',
+    colorHdr: 'HDR (BT.2100)',
+    osdColorMode: name => `Цвет: ${name}`,
+    audioHeader: 'Звук',
+    audioLabel: name => `Звук: ${name}`,
+    audioStandard: 'Стандарт',
+    audioCinema: 'Кино',
+    audioMusic: 'Музыка',
+    audioNight: 'Ночной',
+    osdAudio: name => `Звук: ${lowerFirst(name)}`,
+    camera: 'Веб-камера',
+    osdCameraOn: 'Камера: включена',
+    osdCameraOff: 'Камера: выключена',
     autoBrightness: 'Автояркость экрана',
     osdAutoBrightnessOn: 'Автояркость: включена',
     osdAutoBrightnessOff: 'Автояркость: выключена',
+    resetAlsBias: pct => `Сбросить поправку яркости (${pct > 0 ? `+${pct}` : pct}%)`,
+    osdResetAlsBias: 'Поправка яркости сброшена',
+    lux: v => `${Math.round(v)} лк`,
+    batWatts: (w, charging) => `${charging ? '+' : '−'}${w.toFixed(1)} Вт`,
     batteryHeader: 'Защита батареи',
     batHome: 'Дом (40–70%)',
     batHomeShort: '40–70%',
@@ -108,13 +135,39 @@ const STR = IS_RU ? {
     fnLock: 'Fn-Lock',
     osdFnLockOn: 'Fn-Lock: On',
     osdFnLockOff: 'Fn-Lock: Off',
+    numLock: 'Num Lock',
+    osdNumLockOn: 'Num Lock: On',
+    osdNumLockOff: 'Num Lock: Off',
     magicbookTitle: 'Laptop',
     rateHeader: 'Refresh rate',
     hz: r => `${r} Hz`,
     osdRate: r => `Display: ${r} Hz`,
+    vrr: 'Variable refresh rate (VRR)',
+    osdVrrOn: 'VRR: On',
+    osdVrrOff: 'VRR: Off',
+    colorMode: 'Color mode',
+    colorModeLabel: name => `Color mode: ${name}`,
+    colorStandard: 'Standard (sRGB)',
+    colorSdrNative: 'Vivid (SDR)',
+    colorHdr: 'HDR (BT.2100)',
+    osdColorMode: name => `Color: ${name}`,
+    audioHeader: 'Audio',
+    audioLabel: name => `Audio: ${name}`,
+    audioStandard: 'Standard',
+    audioCinema: 'Cinema',
+    audioMusic: 'Music',
+    audioNight: 'Night',
+    osdAudio: name => `Audio: ${name}`,
+    camera: 'Webcam',
+    osdCameraOn: 'Camera: On',
+    osdCameraOff: 'Camera: Off',
     autoBrightness: 'Auto-brightness',
     osdAutoBrightnessOn: 'Auto-brightness: On',
     osdAutoBrightnessOff: 'Auto-brightness: Off',
+    resetAlsBias: pct => `Reset brightness offset (${pct > 0 ? `+${pct}` : pct}%)`,
+    osdResetAlsBias: 'Brightness offset reset',
+    lux: v => `${Math.round(v)} lux`,
+    batWatts: (w, charging) => `${charging ? '+' : '−'}${w.toFixed(1)} W`,
     batteryHeader: 'Battery protection',
     batHome: 'Home (40–70%)',
     batHomeShort: '40–70%',
@@ -192,6 +245,10 @@ const SCREEN_ALS_SPEEDS = {
     smooth: {interval: 3, alpha: 0.20, steps: 20, stepMs: 50},
 };
 
+function clamp(val, min, max) {
+    return Math.min(max, Math.max(min, val));
+}
+
 function luxToScreenTarget(lux, minTarget = 0.05) {
     let val = 1.0;
     if (lux <= SCREEN_ALS_CURVE[0][0]) {
@@ -206,7 +263,7 @@ function luxToScreenTarget(lux, minTarget = 0.05) {
             }
         }
     }
-    return Math.clamp(val, minTarget, 1.0);
+    return clamp(val, minTarget, 1.0);
 }
 
 function fileExists(path) {
@@ -328,6 +385,16 @@ function findAlsSensor() {
     return null;
 }
 
+function colorModeLabel(mode) {
+    if (mode === 0)
+        return STR.colorStandard;
+    if (mode === 2)
+        return STR.colorSdrNative;
+    if (mode === 1)
+        return STR.colorHdr;
+    return `Mode ${mode}`;
+}
+
 function findHwmonFans() {
     for (const hwDir of listSubdirs('/sys/class/hwmon')) {
         const name = readText(`${hwDir}/name`, '');
@@ -339,6 +406,146 @@ function findHwmonFans() {
         }
     }
     return null;
+}
+
+function findCameraDevice() {
+    let fallback = null;
+    for (const devDir of listSubdirs('/sys/bus/usb/devices')) {
+        const base = devDir.split('/').pop() ?? '';
+        if (base.includes(':'))
+            continue;
+        const vid = readText(`${devDir}/idVendor`, '');
+        if (!vid || vid === '1d6b')
+            continue;
+        const authPath = `${devDir}/authorized`;
+        if (!fileExists(authPath))
+            continue;
+        const pid = readText(`${devDir}/idProduct`, '');
+        const product = readText(`${devDir}/product`, '');
+        if (vid.toLowerCase() === '3277' && pid.toLowerCase() === '009f')
+            return {path: authPath, product: product || 'FHD Camera'};
+        if (!fallback && /camera|webcam/i.test(product))
+            fallback = {path: authPath, product};
+    }
+    return fallback;
+}
+
+const EE_PRESET_SPECS = [
+    ['Honor MagicBook Pro 16 Reconstructed - Standard', () => STR.audioStandard],
+    ['Honor MagicBook Pro 16 Reconstructed - Cinema', () => STR.audioCinema],
+    ['Honor MagicBook Pro 16 Reconstructed - Music', () => STR.audioMusic],
+    ['Honor MagicBook Pro 16 Reconstructed - Night', () => STR.audioNight],
+];
+
+function findEasyEffectsPresets() {
+    const home = GLib.get_home_dir();
+    const candidates = [
+        {
+            presetsDir: `${home}/.var/app/com.github.wwmm.easyeffects/data/easyeffects/output`,
+            configPath: `${home}/.var/app/com.github.wwmm.easyeffects/config/easyeffects/db/easyeffectsrc`,
+            cmd: ['flatpak', 'run', 'com.github.wwmm.easyeffects'],
+        },
+        {
+            presetsDir: `${GLib.get_user_data_dir()}/easyeffects/output`,
+            configPath: `${GLib.get_user_config_dir()}/easyeffects/db/easyeffectsrc`,
+            cmd: ['easyeffects'],
+        },
+        {
+            presetsDir: `${GLib.get_user_config_dir()}/easyeffects/output`,
+            configPath: `${GLib.get_user_config_dir()}/easyeffects/db/easyeffectsrc`,
+            cmd: ['easyeffects'],
+        },
+    ];
+    for (const c of candidates) {
+        const found = [];
+        for (const [name, labelFn] of EE_PRESET_SPECS) {
+            if (fileExists(`${c.presetsDir}/${name}.json`))
+                found.push({name, label: labelFn()});
+        }
+        if (found.length >= 2)
+            return {cmd: c.cmd, configPath: c.configPath, presets: found};
+    }
+    return null;
+}
+
+function readEasyEffectsActivePreset(configPath) {
+    const text = readText(configPath, '');
+    if (!text)
+        return null;
+    for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('lastLoadedOutputPreset='))
+            return trimmed.slice('lastLoadedOutputPreset='.length).trim() || null;
+    }
+    return null;
+}
+
+function findHwmonTempInput(hwDir, preferredLabel) {
+    for (let i = 1; i <= 16; i++) {
+        const lblPath = `${hwDir}/temp${i}_label`;
+        const inpPath = `${hwDir}/temp${i}_input`;
+        if (fileExists(lblPath) && fileExists(inpPath) &&
+            readText(lblPath, '') === preferredLabel)
+            return inpPath;
+    }
+    const fallback = `${hwDir}/temp1_input`;
+    return fileExists(fallback) ? fallback : null;
+}
+
+function findTempSensors() {
+    let cpuPath = null;
+    let ssdPath = null;
+    for (const hwDir of listSubdirs('/sys/class/hwmon')) {
+        const name = readText(`${hwDir}/name`, '');
+        if (!cpuPath && name === 'coretemp')
+            cpuPath = findHwmonTempInput(hwDir, 'Package id 0');
+        else if (!ssdPath && name === 'nvme')
+            ssdPath = findHwmonTempInput(hwDir, 'Composite');
+    }
+    if (!cpuPath) {
+        for (const zDir of listSubdirs('/sys/class/thermal')) {
+            if (readText(`${zDir}/type`, '') === 'x86_pkg_temp' && fileExists(`${zDir}/temp`)) {
+                cpuPath = `${zDir}/temp`;
+                break;
+            }
+        }
+    }
+    return {cpuPath, ssdPath};
+}
+
+function readBatteryWatts() {
+    const base = `/sys/class/power_supply/${findBatteryName()}`;
+    const status = readText(`${base}/status`, '');
+    let watts = null;
+    const powerNow = readFloat(`${base}/power_now`, null);
+    if (powerNow !== null) {
+        watts = Math.abs(powerNow) / 1e6;
+    } else {
+        const curNow = readFloat(`${base}/current_now`, null);
+        const voltNow = readFloat(`${base}/voltage_now`, null);
+        if (curNow !== null && voltNow !== null)
+            watts = (Math.abs(curNow) * Math.abs(voltNow)) / 1e12;
+    }
+    if (watts === null || watts < 0.1)
+        return null;
+    return {watts, status};
+}
+
+function readNumLockLedFallback() {
+    let fallback = null;
+    for (const dir of listSubdirs('/sys/class/leds')) {
+        const name = dir.split('/').pop() ?? '';
+        if (!name.endsWith('::numlock'))
+            continue;
+        const b = readInt(`${dir}/brightness`, null);
+        if (b === null)
+            continue;
+        if (name === 'input2::numlock')
+            return b > 0;
+        if (fallback === null)
+            fallback = b > 0;
+    }
+    return fallback;
 }
 
 const MagicBookKbdToggle = GObject.registerClass(
@@ -364,6 +571,11 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
         this._syncing = false;
         this._hwMonitor = null;
         this._settingsSignals = [];
+        this._seat = Clutter.get_default_backend?.()?.get_default_seat?.() ?? null;
+        this._keymap = this._seat?.get_keymap?.() ?? null;
+        this._virtualKbd = null;
+        this._lastNumLock = this._getNumLockState();
+        this._keymapSignalId = 0;
 
         this.menu.setHeader('input-keyboard-symbolic', STR.title, '');
 
@@ -397,15 +609,36 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(this._timerSeparator);
         this.menu.addMenuItem(this._timerSection);
 
-        // Section 3: Fn-Lock
+        // Section 3: Fn-Lock & Num Lock
         this._fnLockSeparator = new PopupMenu.PopupSeparatorMenuItem();
         this._fnLockItem = new PopupMenu.PopupSwitchMenuItem(STR.fnLock, false);
         this._fnLockItem.connect('toggled', (_item, state) => {
             if (!this._syncing)
                 this._setFnLock(state);
         });
+        this._numLockItem = new PopupMenu.PopupSwitchMenuItem(STR.numLock, Boolean(this._lastNumLock));
+        this._numLockItem.connect('toggled', (_item, state) => {
+            if (!this._syncing)
+                this._setNumLock(state);
+        });
         this.menu.addMenuItem(this._fnLockSeparator);
         this.menu.addMenuItem(this._fnLockItem);
+        this.menu.addMenuItem(this._numLockItem);
+
+        if (this._keymap) {
+            this._keymapSignalId = this._keymap.connect('state-changed', () => {
+                const next = Boolean(this._keymap.get_num_lock_state());
+                if (next === this._lastNumLock)
+                    return;
+                this._lastNumLock = next;
+                this._sync();
+                if (this._settings?.get_boolean('osd-num-lock')) {
+                    showOsd('input-keyboard-symbolic',
+                        next ? STR.osdNumLockOn : STR.osdNumLockOff,
+                        this._settings);
+                }
+            });
+        }
 
         // Click actions configurable via GSettings (kbd-lmb-action / kbd-rmb-action / kbd-mmb-action)
         this.connect('clicked', (_actor, button) => {
@@ -426,7 +659,7 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
         });
 
         if (this._settings) {
-            for (const k of ['show-kbd-tile', 'show-kbd-timers', 'show-fn-lock']) {
+            for (const k of ['show-kbd-tile', 'show-kbd-timers', 'show-fn-lock', 'show-num-lock']) {
                 this._settingsSignals.push(
                     this._settings.connect(`changed::${k}`, () => this._sync()));
             }
@@ -566,6 +799,32 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
             showOsd('input-keyboard-symbolic', enable ? STR.osdFnLockOn : STR.osdFnLockOff, this._settings);
     }
 
+    _getNumLockState() {
+        if (this._keymap)
+            return Boolean(this._keymap.get_num_lock_state());
+        return readNumLockLedFallback();
+    }
+
+    _setNumLock(enable) {
+        const target = Boolean(enable);
+        const cur = this._getNumLockState();
+        if (cur !== null && target === cur)
+            return;
+        if (!this._seat?.create_virtual_device)
+            return;
+        try {
+            if (!this._virtualKbd)
+                this._virtualKbd = this._seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+            const now = GLib.get_monotonic_time();
+            this._virtualKbd.notify_keyval(now, Clutter.KEY_Num_Lock, Clutter.KeyState.PRESSED);
+            this._virtualKbd.notify_keyval(now + 1000, Clutter.KEY_Num_Lock, Clutter.KeyState.RELEASED);
+            if (!this._keymap)
+                this._sync();
+        } catch {
+            this._sync();
+        }
+    }
+
     _togglePower() {
         if (this.checked) {
             this._setMode('off');
@@ -591,6 +850,9 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
         case 'toggle-fn-lock':
             if (fileExists(FN_LOCK_PATH))
                 this._setFnLock(readInt(FN_LOCK_PATH, 0) !== 1);
+            break;
+        case 'toggle-num-lock':
+            this._setNumLock(!this._getNumLockState());
             break;
         case 'open-menu':
             this.menu.open();
@@ -635,16 +897,21 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
                 (this._settings?.get_boolean('show-kbd-timers') ?? true);
             const hasFnLock = fileExists(FN_LOCK_PATH) &&
                 (this._settings?.get_boolean('show-fn-lock') ?? true);
+            const hasNumLock = this._keymap !== null &&
+                (this._settings?.get_boolean('show-num-lock') ?? true);
 
             this.visible = fileExists(BRIGHTNESS_PATH) &&
                 (this._settings?.get_boolean('show-kbd-tile') ?? true);
             this._autoItem.visible = hasAuto;
             this._timerSeparator.visible = hasTimeout;
             this._timerSection.actor.visible = hasTimeout;
-            this._fnLockSeparator.visible = hasFnLock;
+            this._fnLockSeparator.visible = hasFnLock || hasNumLock;
             this._fnLockItem.visible = hasFnLock;
             if (hasFnLock)
                 this._fnLockItem.setToggleState(readInt(FN_LOCK_PATH, 0) === 1);
+            this._numLockItem.visible = hasNumLock;
+            if (hasNumLock)
+                this._numLockItem.setToggleState(Boolean(this._getNumLockState()));
 
             const autoOn = hasHwAuto
                 ? readInt(AUTO_MODE_PATH, 0) === 1
@@ -711,6 +978,12 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
             this._hwMonitor.cancel();
             this._hwMonitor = null;
         }
+        if (this._keymap && this._keymapSignalId)
+            this._keymap.disconnect(this._keymapSignalId);
+        this._keymapSignalId = 0;
+        this._virtualKbd = null;
+        this._keymap = null;
+        this._seat = null;
         super.destroy();
     }
 });
@@ -728,7 +1001,6 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._settings = settings ?? null;
         this._openPrefs = openPrefs;
         this._destroyed = false;
-        this._rebuilding = false;
         this._cancellable = new Gio.Cancellable();
         this._rateRestored = false;
         this._displayState = null;
@@ -754,15 +1026,34 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._screenAlsBias = 0.0;
         this._lastWrittenScale = -1.0;
         this._syncingAls = false;
+        this._syncingDisplay = false;
+        this._syncingCam = false;
+        this._tempSensors = findTempSensors();
+        this._cameraDev = findCameraDevice();
+        this._audioPresets = findEasyEffectsPresets();
+        this._audioItems = [];
+        this._colorModeItems = [];
         this._settingsSignals = [];
 
         this.menu.setHeader('computer-symbolic', STR.magicbookTitle, '');
 
-        // Section 1: Display refresh rate
+        // Section 1: Display refresh rate, VRR, color mode & auto-brightness
         this._rateSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.rateHeader);
         this._rateSection = new PopupMenu.PopupMenuSection();
         this.menu.addMenuItem(this._rateSeparator);
         this.menu.addMenuItem(this._rateSection);
+
+        this._vrrItem = new PopupMenu.PopupSwitchMenuItem(STR.vrr, false);
+        this._vrrItem.connect('toggled', (_item, state) => {
+            if (!this._syncingDisplay)
+                this._setVrr(state);
+        });
+        this._vrrItem.visible = false;
+        this.menu.addMenuItem(this._vrrItem);
+
+        this._colorModeSubMenu = new PopupMenu.PopupSubMenuMenuItem(STR.colorMode);
+        this._colorModeSubMenu.visible = false;
+        this.menu.addMenuItem(this._colorModeSubMenu);
 
         this._autoBrightItem = new PopupMenu.PopupSwitchMenuItem(STR.autoBrightness, false);
         this._autoBrightItem.connect('toggled', (_item, state) => {
@@ -770,7 +1061,32 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 this._setScreenAutoBrightness(state, true);
         });
         this.menu.addMenuItem(this._autoBrightItem);
+
+        this._resetBiasItem = new PopupMenu.PopupMenuItem('');
+        this._resetBiasItem.visible = false;
+        this._resetBiasItem.connect('activate', () => {
+            this._screenAlsBias = 0.0;
+            this._screenAlsTarget = -1.0;
+            this._syncResetBiasItem();
+            if (this._screenAlsEnabled)
+                this._tickScreenAls();
+            showOsd('display-brightness-symbolic', STR.osdResetAlsBias, this._settings);
+        });
+        this.menu.addMenuItem(this._resetBiasItem);
         this._syncAutoBrightVisibility();
+
+        // Section 1b: Audio (EasyEffects presets) & Webcam
+        this._audioSeparator = new PopupMenu.PopupSeparatorMenuItem();
+        this._audioSubMenu = new PopupMenu.PopupSubMenuMenuItem(STR.audioHeader);
+        this._cameraItem = new PopupMenu.PopupSwitchMenuItem(STR.camera, true);
+        this._cameraItem.connect('toggled', (_item, state) => {
+            if (!this._syncingCam)
+                this._setCamera(state);
+        });
+        this.menu.addMenuItem(this._audioSeparator);
+        this.menu.addMenuItem(this._audioSubMenu);
+        this.menu.addMenuItem(this._cameraItem);
+        this._buildAudioMenu();
 
         // Section 2: Battery protection presets (HONOR PC Manager)
         this._batSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.batteryHeader);
@@ -786,12 +1102,15 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(this._batSeparator);
         this.menu.addMenuItem(this._batSection);
 
-        // Section 3: Fan speeds & battery health (read-only, refreshed while menu is open)
+        // Section 3: Fan speeds, telemetry & battery health (read-only, refreshed while menu is open)
         this._fanSeparator = new PopupMenu.PopupSeparatorMenuItem();
         this._fanItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._telemetryItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._telemetryItem.visible = false;
         this._batHealthItem = new PopupMenu.PopupMenuItem('', {reactive: false});
         this.menu.addMenuItem(this._fanSeparator);
         this.menu.addMenuItem(this._fanItem);
+        this.menu.addMenuItem(this._telemetryItem);
         this.menu.addMenuItem(this._batHealthItem);
 
         // Section 4: Preferences shortcut
@@ -822,8 +1141,12 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             if (isOpen) {
                 this._syncBattery();
                 this._syncDisplay();
+                this._syncAudioPresets();
+                this._syncCamera();
                 this._syncFans();
+                this._syncTelemetry();
                 this._syncBatteryHealth();
+                this._syncResetBiasItem();
                 this._startFanTimer();
             } else {
                 this._stopFanTimer();
@@ -836,8 +1159,12 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._restoreBatteryPreset();
         this._syncBattery();
         this._syncDisplay();
+        this._syncAudioPresets();
+        this._syncCamera();
         this._syncFans();
+        this._syncTelemetry();
         this._syncBatteryHealth();
+        this._syncResetBiasItem();
         if (this._alsSensor && Main.brightnessManager?.globalScale &&
             this._settings?.get_boolean('screen-auto-brightness'))
             this._setScreenAutoBrightness(true, false);
@@ -850,6 +1177,13 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 this.visible = this._settings.get_boolean('show-laptop-tile');
             });
             watch('show-refresh-rate', () => this._syncDisplay());
+            watch('show-vrr', () => this._syncDisplay());
+            watch('show-color-mode', () => this._syncDisplay());
+            watch('show-audio-presets', () => this._syncAudioPresets());
+            watch('show-camera-toggle', () => this._syncCamera());
+            watch('show-temps', () => this._syncTelemetry());
+            watch('show-als-lux', () => this._syncTelemetry());
+            watch('show-power-watts', () => this._syncBatteryHealth());
             watch('show-screen-auto-brightness', () => this._syncAutoBrightVisibility());
             watch('show-battery-presets', () => this._syncBattery());
             watch('show-fan-speeds', () => this._syncFans());
@@ -862,6 +1196,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 });
             }
             watch('screen-auto-brightness', () => {
+                if (this._syncingAls)
+                    return;
                 const want = this._settings.get_boolean('screen-auto-brightness');
                 if (want !== this._screenAlsEnabled)
                     this._setScreenAutoBrightness(want, false);
@@ -918,6 +1254,128 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         const show = this._alsSensor !== null && Main.brightnessManager?.globalScale != null &&
             (this._settings?.get_boolean('show-screen-auto-brightness') ?? true);
         this._autoBrightItem.visible = show;
+        this._syncResetBiasItem();
+    }
+
+    _syncResetBiasItem() {
+        if (!this._resetBiasItem)
+            return;
+        const show = this._screenAlsEnabled && Math.abs(this._screenAlsBias) >= 0.015;
+        this._resetBiasItem.visible = show;
+        if (show)
+            this._resetBiasItem.label.text = STR.resetAlsBias(Math.round(this._screenAlsBias * 100));
+    }
+
+    _buildAudioMenu() {
+        this._audioSubMenu.menu.removeAll();
+        this._audioItems = [];
+        if (!this._audioPresets)
+            return;
+        for (const preset of this._audioPresets.presets) {
+            const item = new PopupMenu.PopupMenuItem(preset.label);
+            item.connect('activate', () => this._setAudioPreset(preset));
+            this._audioSubMenu.menu.addMenuItem(item);
+            this._audioItems.push({preset, item});
+        }
+    }
+
+    _syncAudioSeparator() {
+        this._audioSeparator.visible = this._audioSubMenu.visible || this._cameraItem.visible;
+    }
+
+    _syncAudioPresets() {
+        if (!this._audioSubMenu)
+            return;
+        const show = this._audioPresets !== null &&
+            (this._settings?.get_boolean('show-audio-presets') ?? true);
+        this._audioSubMenu.visible = show;
+        if (show) {
+            const active = readEasyEffectsActivePreset(this._audioPresets.configPath);
+            let activeLabel = null;
+            for (const {preset, item} of this._audioItems) {
+                const match = preset.name === active;
+                item.setOrnament(match ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+                if (match)
+                    activeLabel = preset.label;
+            }
+            this._audioSubMenu.label.text = activeLabel
+                ? STR.audioLabel(activeLabel)
+                : STR.audioHeader;
+        }
+        this._syncAudioSeparator();
+    }
+
+    _setAudioPreset(preset) {
+        if (!this._audioPresets || this._destroyed)
+            return;
+        try {
+            const proc = Gio.Subprocess.new(
+                [...this._audioPresets.cmd, '-l', preset.name],
+                Gio.SubprocessFlags.NONE
+            );
+            proc.wait_check_async(this._cancellable, (p, res) => {
+                if (this._destroyed)
+                    return;
+                try {
+                    if (p.wait_check_finish(res)) {
+                        showOsd('audio-speakers-symbolic', STR.osdAudio(preset.label), this._settings);
+                        this._syncAudioPresets();
+                    }
+                } catch {
+                    // Ignore subprocess errors or cancellation
+                }
+            });
+        } catch {
+            // EasyEffects binary not runnable
+        }
+    }
+
+    _cycleAudioPreset() {
+        if (!this._audioPresets || this._audioPresets.presets.length === 0)
+            return;
+        const active = readEasyEffectsActivePreset(this._audioPresets.configPath);
+        const idx = this._audioPresets.presets.findIndex(p => p.name === active);
+        const next = this._audioPresets.presets[(idx + 1) % this._audioPresets.presets.length];
+        this._setAudioPreset(next);
+    }
+
+    _syncCamera() {
+        if (!this._cameraItem)
+            return;
+        if (!this._cameraDev)
+            this._cameraDev = findCameraDevice();
+        const show = this._cameraDev !== null &&
+            (this._settings?.get_boolean('show-camera-toggle') ?? true);
+        this._cameraItem.visible = show;
+        if (show) {
+            this._syncingCam = true;
+            try {
+                this._cameraItem.setToggleState(readInt(this._cameraDev.path, 1) === 1);
+            } finally {
+                this._syncingCam = false;
+            }
+        }
+        this._syncAudioSeparator();
+    }
+
+    _setCamera(enable) {
+        if (!this._cameraDev)
+            return;
+        try {
+            writeValue(this._cameraDev.path, enable ? 1 : 0);
+            showOsd(
+                enable ? 'camera-photo-symbolic' : 'camera-disabled-symbolic',
+                enable ? STR.osdCameraOn : STR.osdCameraOff,
+                this._settings
+            );
+            this._syncCamera();
+        } catch {
+            if (!this._permNotified) {
+                this._permNotified = true;
+                Main.notify(STR.permTitle, STR.permBody);
+            }
+            this._syncCamera();
+        }
     }
 
     _updateSubtitle() {
@@ -1081,6 +1539,17 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             if (this._alsSensor && Main.brightnessManager?.globalScale)
                 this._setScreenAutoBrightness(!this._screenAlsEnabled, true);
             break;
+        case 'toggle-vrr':
+            if (this._displayState?.hasVrrToggle)
+                this._setVrr(!this._displayState.wantVrr);
+            break;
+        case 'toggle-camera':
+            if (this._cameraDev)
+                this._setCamera(readInt(this._cameraDev.path, 1) !== 1);
+            break;
+        case 'cycle-audio-preset':
+            this._cycleAudioPreset();
+            break;
         case 'open-menu':
             this.menu.open();
             break;
@@ -1239,6 +1708,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._displayState = null;
             this._rateSeparator.visible = false;
             this._rateSection.actor.visible = false;
+            this._vrrItem.visible = false;
+            this._colorModeSubMenu.visible = false;
             return;
         }
 
@@ -1257,6 +1728,13 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         }
 
         const targetConn = targetMon[0][0];
+        const monProps = targetMon[2] ?? {};
+        const colorModeRaw = monProps['color-mode']?.deepUnpack?.() ?? monProps['color-mode'];
+        const colorMode = typeof colorModeRaw === 'number' ? colorModeRaw : null;
+        const supportedRaw = monProps['supported-color-modes']?.deepUnpack?.() ??
+            monProps['supported-color-modes'] ?? [];
+        const supportedColorModes = Array.isArray(supportedRaw) ? supportedRaw : [];
+
         const isCurrent = m => m[6]?.['is-current']?.deepUnpack?.() === true || m[6]?.['is-current'] === true;
         const getVrr = m => (m[6]?.['refresh-rate-mode']?.deepUnpack?.() ?? m[6]?.['refresh-rate-mode']) === 'variable';
 
@@ -1265,6 +1743,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._displayState = null;
             this._rateSeparator.visible = false;
             this._rateSection.actor.visible = false;
+            this._vrrItem.visible = false;
+            this._colorModeSubMenu.visible = false;
             return;
         }
 
@@ -1286,7 +1766,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             return [...byHz.values()].sort((a, b) => a.rate - b.rate);
         };
 
-        let candidates = collect(wantVrr);
+        const vrrModes = collect(true);
+        const fixedModes = collect(false);
+        const hasVrrToggle = vrrModes.length > 0 && fixedModes.length > 0;
+        let candidates = wantVrr ? vrrModes : fixedModes;
         if (candidates.length < 2)
             candidates = collect(null);
 
@@ -1296,20 +1779,52 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._rateSeparator.visible = showRates;
         this._rateSection.actor.visible = showRates;
 
+        const showVrr = hasVrrToggle && (this._settings?.get_boolean('show-vrr') ?? true);
+        this._vrrItem.visible = showVrr;
+        if (showVrr) {
+            this._syncingDisplay = true;
+            try {
+                this._vrrItem.setToggleState(wantVrr);
+            } finally {
+                this._syncingDisplay = false;
+            }
+        }
+
+        const showColor = supportedColorModes.length > 1 &&
+            (this._settings?.get_boolean('show-color-mode') ?? true);
+        this._colorModeSubMenu.visible = showColor;
+        this._colorModeSubMenu.menu.removeAll();
+        this._colorModeItems = [];
+        if (showColor) {
+            this._colorModeSubMenu.label.text = colorMode !== null
+                ? STR.colorModeLabel(colorModeLabel(colorMode))
+                : STR.colorMode;
+            for (const mode of supportedColorModes) {
+                const item = new PopupMenu.PopupMenuItem(colorModeLabel(mode));
+                item.setOrnament(mode === colorMode ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+                item.connect('activate', () => this._setColorMode(mode));
+                this._colorModeSubMenu.menu.addMenuItem(item);
+                this._colorModeItems.push({mode, item});
+            }
+        }
+
         const curHz = Math.round(curRate);
         this._rateText = STR.hz(curHz);
         this._updateSubtitle();
 
-        if (candidates.length < 2) {
-            this._displayState = null;
-            return;
-        }
+        this._displayState = {
+            serial, logicalMonitors, currentModes, targetConn, candidates, curId, curHz,
+            wantVrr, hasVrrToggle, vrrModes, fixedModes, colorMode, supportedColorModes,
+        };
 
-        this._displayState = {serial, logicalMonitors, currentModes, targetConn, candidates, curId};
+        if (candidates.length < 2)
+            return;
 
         if (!this._rateRestored) {
             this._rateRestored = true;
-            const shouldRestore = this._settings?.get_boolean('restore-refresh-rate') ?? true;
+            const autoPowerRate = this._settings?.get_boolean('auto-refresh-rate-on-power') ?? false;
+            const shouldRestore = !autoPowerRate &&
+                (this._settings?.get_boolean('restore-refresh-rate') ?? true);
             const savedHz = this._settings?.get_int('preferred-refresh-rate') ?? 0;
             if (shouldRestore && savedHz > 0 && savedHz !== curHz) {
                 const match = candidates.find(c => c.hz === savedHz);
@@ -1335,14 +1850,69 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         }
     }
 
-    _applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, cand, silent = false) {
+    _setVrr(enable) {
+        if (!this._displayState?.hasVrrToggle)
+            return;
+        const {serial, logicalMonitors, currentModes, targetConn, curHz, vrrModes, fixedModes} = this._displayState;
+        const pool = enable ? vrrModes : fixedModes;
+        let best = pool[0];
+        for (const c of pool) {
+            if (Math.abs(c.hz - curHz) < Math.abs(best.hz - curHz))
+                best = c;
+        }
+        this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, best, false, {
+            osdLabel: enable ? STR.osdVrrOn : STR.osdVrrOff,
+        });
+    }
+
+    _setColorMode(mode) {
+        if (!this._displayState)
+            return;
+        const {serial, logicalMonitors, currentModes, targetConn, candidates, curId, curHz} = this._displayState;
+        const curCand = candidates.find(c => c.id === curId) ?? {id: curId, hz: curHz, rate: curHz};
+        this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, curCand, false, {
+            colorMode: mode,
+            osdLabel: STR.osdColorMode(colorModeLabel(mode)),
+        });
+    }
+
+    applyAutoRefreshRate(onBattery) {
+        if (!(this._settings?.get_boolean('auto-refresh-rate-on-power') ?? false))
+            return;
+        if (!this._displayState || this._displayState.candidates.length < 2)
+            return;
+        const {serial, logicalMonitors, currentModes, targetConn, candidates, curId} = this._displayState;
+        const wantHz = this._settings.get_int(onBattery ? 'battery-refresh-rate' : 'ac-refresh-rate');
+        let chosen;
+        if (wantHz === 0) {
+            chosen = onBattery ? candidates[0] : candidates[candidates.length - 1];
+        } else {
+            chosen = candidates.find(c => c.hz === wantHz);
+            if (!chosen) {
+                chosen = candidates[0];
+                for (const c of candidates) {
+                    if (Math.abs(c.hz - wantHz) < Math.abs(chosen.hz - wantHz))
+                        chosen = c;
+                }
+            }
+        }
+        if (chosen && chosen.id !== curId)
+            this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, chosen, false);
+    }
+
+    _applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, cand, silent = false, extraProps = null) {
+        const targetColorMode = extraProps?.colorMode ?? this._displayState?.colorMode ?? null;
         const newLm = [];
         for (const [x, y, scale, transform, primary, monList] of logicalMonitors) {
             const entries = [];
             for (const [conn] of monList) {
                 const mid = conn === targetConn ? cand.id : currentModes.get(conn);
-                if (mid)
-                    entries.push([conn, mid, {}]);
+                if (mid) {
+                    const entryProps = (conn === targetConn && targetColorMode !== null)
+                        ? {'color-mode': new GLib.Variant('u', targetColorMode)}
+                        : {};
+                    entries.push([conn, mid, entryProps]);
+                }
             }
             newLm.push([x, y, scale, transform, primary, entries]);
         }
@@ -1367,8 +1937,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                     return;
                 try {
                     Gio.DBus.session.call_finish(res);
-                    if (!silent)
-                        showOsd('video-display-symbolic', STR.osdRate(cand.hz), this._settings);
+                    if (!silent) {
+                        const label = extraProps?.osdLabel ?? STR.osdRate(cand.hz);
+                        showOsd('video-display-symbolic', label, this._settings);
+                    }
                     this._syncDisplay();
                 } catch {
                     this._syncDisplay();
@@ -1405,29 +1977,78 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._updateSubtitle();
     }
 
+    _syncTelemetry() {
+        if (!this._telemetryItem)
+            return;
+        const parts = [];
+        if (this._settings?.get_boolean('show-temps') ?? true) {
+            if (!this._tempSensors)
+                this._tempSensors = findTempSensors();
+            if (this._tempSensors.cpuPath) {
+                const rawCpu = readInt(this._tempSensors.cpuPath, null);
+                if (rawCpu !== null)
+                    parts.push(`CPU ${Math.round(rawCpu / 1000)}°C`);
+            }
+            if (this._tempSensors.ssdPath) {
+                const rawSsd = readInt(this._tempSensors.ssdPath, null);
+                if (rawSsd !== null)
+                    parts.push(`SSD ${Math.round(rawSsd / 1000)}°C`);
+            }
+        }
+        if ((this._settings?.get_boolean('show-als-lux') ?? false) && this._alsSensor) {
+            const rawLux = readFloat(this._alsSensor.rawPath, null);
+            if (rawLux !== null) {
+                const lux = Math.max(0, (rawLux + this._alsSensor.offset) * this._alsSensor.scale);
+                parts.push(STR.lux(lux));
+            }
+        }
+        this._telemetryItem.visible = parts.length > 0;
+        if (parts.length > 0)
+            this._telemetryItem.label.text = parts.join(' · ');
+        this._syncInfoSeparator();
+    }
+
     _syncBatteryHealth() {
         const show = this._settings?.get_boolean('show-battery-health') ?? true;
         const info = show ? readBatteryHealth() : null;
         this._batHealthItem.visible = info !== null;
-        if (info)
-            this._batHealthItem.label.text = STR.batHealth(info.pct, info.cycles);
+        if (info) {
+            let text = STR.batHealth(info.pct, info.cycles);
+            if (this._settings?.get_boolean('show-power-watts') ?? true) {
+                const pwr = readBatteryWatts();
+                if (pwr && pwr.watts >= 0.2 &&
+                    (pwr.status === 'Charging' || pwr.status === 'Discharging'))
+                    text += ` · ${STR.batWatts(pwr.watts, pwr.status === 'Charging')}`;
+            }
+            this._batHealthItem.label.text = text;
+        }
         this._syncInfoSeparator();
     }
 
     _syncInfoSeparator() {
-        this._fanSeparator.visible = this._fanItem.visible || this._batHealthItem.visible;
+        this._fanSeparator.visible = this._fanItem.visible ||
+            this._telemetryItem.visible || this._batHealthItem.visible;
     }
 
     _startFanTimer() {
         this._stopFanTimer();
-        if (!this._hwmonFans)
-            return;
-        const want = (this._settings?.get_boolean('show-fan-speeds') ?? true) ||
-            (this._settings?.get_boolean('show-fans-in-subtitle') ?? false);
-        if (!want)
+        const wantFans = Boolean(this._hwmonFans) && (
+            (this._settings?.get_boolean('show-fan-speeds') ?? true) ||
+            (this._settings?.get_boolean('show-fans-in-subtitle') ?? false)
+        );
+        const wantTelemetry = (this._settings?.get_boolean('show-temps') ?? true) ||
+            (this._settings?.get_boolean('show-als-lux') ?? false);
+        const wantWatts = (this._settings?.get_boolean('show-battery-health') ?? true) &&
+            (this._settings?.get_boolean('show-power-watts') ?? true);
+        if (!wantFans && !wantTelemetry && !wantWatts)
             return;
         this._fanTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-            this._syncFans();
+            if (wantFans)
+                this._syncFans();
+            if (wantTelemetry)
+                this._syncTelemetry();
+            if (wantWatts)
+                this._syncBatteryHealth();
             return GLib.SOURCE_CONTINUE;
         });
     }
@@ -1461,7 +2082,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         }
         this._screenAlsEma = null;
         this._screenAlsTarget = -1.0;
+        this._screenAlsBias = 0.0;
         this._lastWrittenScale = -1.0;
+        this._syncResetBiasItem();
     }
 
     _getScreenAlsCfg() {
@@ -1487,9 +2110,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         const delta = scale.value - this._lastWrittenScale;
         if (Math.abs(delta) < 0.015)
             return false;
-        this._screenAlsBias = Math.clamp(this._screenAlsBias + delta, -0.4, 0.4);
+        this._screenAlsBias = clamp(this._screenAlsBias + delta, -0.85, 0.85);
         this._screenAlsTarget = scale.value;
         this._lastWrittenScale = scale.value;
+        this._syncResetBiasItem();
         return true;
     }
 
@@ -1503,9 +2127,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             return;
         const start = scale.value;
         if (Math.abs(desired - start) < 0.01) {
-            this._screenAlsTarget = desired;
             scale.value = desired;
-            this._lastWrittenScale = desired;
+            this._lastWrittenScale = scale.value;
+            this._screenAlsTarget = scale.value;
             return;
         }
         const cfg = this._getScreenAlsCfg();
@@ -1524,9 +2148,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             }
             step++;
             const val = start + ((desired - start) * (step / steps));
-            this._screenAlsTarget = val;
             curScale.value = val;
-            this._lastWrittenScale = val;
+            this._lastWrittenScale = curScale.value;
+            this._screenAlsTarget = curScale.value;
             if (step >= steps) {
                 this._screenRampTimerId = 0;
                 return GLib.SOURCE_REMOVE;
@@ -1557,24 +2181,24 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             ? lux
             : (cfg.alpha * lux + (1 - cfg.alpha) * this._screenAlsEma);
         const base = luxToScreenTarget(this._screenAlsEma, minTarget);
-        const desired = Math.clamp(base + this._screenAlsBias, minTarget, 1.0);
+        const desired = clamp(base + this._screenAlsBias, minTarget, 1.0);
         if (this._screenAlsTarget < 0 || Math.abs(desired - this._screenAlsTarget) >= 0.025)
             this._rampScreenTarget(desired);
         return GLib.SOURCE_CONTINUE;
     }
 
     _setScreenAutoBrightness(enable, fromUser = false) {
-        if (this._settings && this._settings.get_boolean('screen-auto-brightness') !== enable)
-            this._settings.set_boolean('screen-auto-brightness', enable);
+        const canEnable = this._alsSensor !== null && Main.brightnessManager?.globalScale != null;
+        const next = enable && canEnable;
         this._syncingAls = true;
         try {
-            this._autoBrightItem.setToggleState(enable);
+            if (this._settings && this._settings.get_boolean('screen-auto-brightness') !== next)
+                this._settings.set_boolean('screen-auto-brightness', next);
+            this._autoBrightItem.setToggleState(next);
         } finally {
             this._syncingAls = false;
         }
-        if (enable) {
-            if (!this._alsSensor || !Main.brightnessManager?.globalScale)
-                return;
+        if (next) {
             this._disableGnomeAmbient();
             if ('autoBrightnessTarget' in Main.brightnessManager)
                 Main.brightnessManager.autoBrightnessTarget = -1.0;
@@ -1583,11 +2207,12 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._screenAlsEnabled = true;
             this._tickScreenAls();
             this._restartScreenAlsTimer();
+            this._syncResetBiasItem();
             if (fromUser)
                 showOsd('display-brightness-symbolic', STR.osdAutoBrightnessOn, this._settings);
         } else {
             this._stopScreenAutoBrightness();
-            if (fromUser)
+            if (fromUser && !enable)
                 showOsd('display-brightness-symbolic', STR.osdAutoBrightnessOff, this._settings);
         }
     }
@@ -1660,8 +2285,6 @@ export default class MagicBookKbdExtension extends Extension {
 
     _rebuildIndicator() {
         if (this._indicator) {
-            if (this._indicator._controlToggle)
-                this._indicator._controlToggle._rebuilding = true;
             this._indicator.destroy();
             this._indicator = null;
         }
@@ -1681,6 +2304,10 @@ export default class MagicBookKbdExtension extends Extension {
             this._settings.connect('changed::swap-tiles', () => this._rebuildIndicator()));
         this._extSignals.push(
             this._settings.connect('changed::hide-builtin-kbd-toggle', () => this._applyBuiltinHidden()));
+        this._extSignals.push(
+            this._settings.connect('changed::osd-weak-charger', () => this._scheduleWeakChargerCheck()));
+        this._extSignals.push(
+            this._settings.connect('changed::osd-enabled', () => this._scheduleWeakChargerCheck()));
 
         this._osdMonitors = [];
         this._watchOsdFile(OSD_TRIGGER_PATH);
@@ -1781,6 +2408,38 @@ export default class MagicBookKbdExtension extends Extension {
         );
     }
 
+    _applyAutoPowerProfile(onBattery) {
+        if (!(this._settings?.get_boolean('auto-power-profile-on-power') ?? false))
+            return;
+        const target = this._settings.get_string(onBattery ? 'battery-power-profile' : 'ac-power-profile');
+        if (!target || target === 'keep' || target === this._lastProfile)
+            return;
+        Gio.DBus.system.call(
+            'org.freedesktop.UPower.PowerProfiles',
+            '/org/freedesktop/UPower/PowerProfiles',
+            'org.freedesktop.DBus.Properties',
+            'Set',
+            new GLib.Variant('(ssv)', [
+                'org.freedesktop.UPower.PowerProfiles',
+                'ActiveProfile',
+                new GLib.Variant('s', target),
+            ]),
+            null,
+            Gio.DBusCallFlags.NONE,
+            -1,
+            this._extCancellable,
+            (_conn, res) => {
+                if (this._extCancellable?.is_cancelled())
+                    return;
+                try {
+                    Gio.DBus.system.call_finish(res);
+                } catch {
+                    // Ignore if PowerProfiles is unavailable or rejects profile
+                }
+            }
+        );
+    }
+
     _initAcPowerOsd() {
         try {
             this._acUpowerClient = UPower.Client.new();
@@ -1794,7 +2453,7 @@ export default class MagicBookKbdExtension extends Extension {
         this._lastOnBattery = this._acUpowerClient.on_battery;
         this._acClientSignalId = this._acUpowerClient.connect('notify::on-battery', () => {
             if (this._weakChargerTimerId) {
-                GLib.Source.remove(this._weakChargerTimerId);
+                GLib.source_remove(this._weakChargerTimerId);
                 this._weakChargerTimerId = 0;
             }
             this._weakChargerWarned = false;
@@ -1810,6 +2469,8 @@ export default class MagicBookKbdExtension extends Extension {
                     this._settings
                 );
             }
+            this._indicator?._controlToggle?.applyAutoRefreshRate?.(onBat);
+            this._applyAutoPowerProfile(onBat);
             this._scheduleWeakChargerCheck();
         });
 
@@ -1827,7 +2488,7 @@ export default class MagicBookKbdExtension extends Extension {
         const discharging = this._acUpowerDev.state === UPower.DeviceState.DISCHARGING;
         if (!onAc || !discharging) {
             if (this._weakChargerTimerId) {
-                GLib.Source.remove(this._weakChargerTimerId);
+                GLib.source_remove(this._weakChargerTimerId);
                 this._weakChargerTimerId = 0;
             }
             if (!onAc)
@@ -1841,10 +2502,11 @@ export default class MagicBookKbdExtension extends Extension {
             this._weakChargerTimerId = 0;
             if (this._acUpowerClient && !this._acUpowerClient.on_battery &&
                 this._acUpowerDev?.state === UPower.DeviceState.DISCHARGING &&
-                !this._weakChargerWarned) {
+                !this._weakChargerWarned &&
+                this._settings?.get_boolean('osd-weak-charger') &&
+                this._settings?.get_boolean('osd-enabled')) {
                 this._weakChargerWarned = true;
-                if (this._settings?.get_boolean('osd-weak-charger'))
-                    showOsd('battery-caution-symbolic', STR.osdWeakCharger, this._settings);
+                showOsd('battery-caution-symbolic', STR.osdWeakCharger, this._settings);
             }
             return GLib.SOURCE_REMOVE;
         });
@@ -1865,7 +2527,7 @@ export default class MagicBookKbdExtension extends Extension {
             this._ppMonitorId = 0;
         }
         if (this._weakChargerTimerId) {
-            GLib.Source.remove(this._weakChargerTimerId);
+            GLib.source_remove(this._weakChargerTimerId);
             this._weakChargerTimerId = 0;
         }
         if (this._acUpowerClient && this._acClientSignalId)
