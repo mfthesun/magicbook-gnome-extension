@@ -16,9 +16,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-bin jq shellcheck
       - name: Validate GNOME extension JS and metadata
         run: |
-          node --check magicbook-kbd@mfthesun/extension.js
-          node --check magicbook-kbd@mfthesun/prefs.js
+          node --check magicbook-kbd@mfthesun/*.js
           jq empty magicbook-kbd@mfthesun/metadata.json
+      - name: Run unit and mock integration tests
+        run: node --test tests/*.test.mjs
       - name: Compile GSettings schema (strict)
         run: glib-compile-schemas --strict magicbook-kbd@mfthesun/schemas
       - name: Check shell scripts

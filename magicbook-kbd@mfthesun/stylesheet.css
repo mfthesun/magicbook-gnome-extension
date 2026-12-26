@@ -1,0 +1,34 @@
+/* Compact pill-button rows for HONOR MagicBook Quick Settings menus.
+ * Uses Shell accent color on GNOME 47+ with GNOME 45–46 blue fallback. */
+.magicbook-pill-row {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    spacing: 8px;
+}
+
+.magicbook-pill-box {
+    spacing: 4px;
+}
+
+.quick-settings .magicbook-pill {
+    padding: 4px 8px;
+    border-radius: 99px;
+    font-size: smaller;
+    font-weight: 600;
+}
+
+.quick-settings .magicbook-pill:checked {
+    background-color: #3584e4;
+    background-color: -st-accent-color;
+    color: #ffffff;
+    color: -st-accent-fg-color;
+}
+
+.quick-settings .magicbook-pill:checked:focus {
+    box-shadow: inset 0 0 0 2px #ffffff !important;
+    box-shadow: inset 0 0 0 2px -st-accent-fg-color !important;
+}
+
+.magicbook-pill-caption {
+    font-size: smaller;
+}

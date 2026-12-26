@@ -83,6 +83,10 @@ const T = IS_RU ? {
     pageDiag: 'Диагностика',
     groupDiag: 'Оборудование и права доступа',
     diagRefresh: 'Обновить',
+    diagStart: 'Запустить',
+    diagStartHint: 'Запустит службу honor-dra-helper.service (попросит пароль)',
+    diagApplyUdev: 'Применить udev',
+    diagApplyUdevHint: 'Переприменит udev-правила для leds, platform и usb (попросит пароль)',
     diagKbd: 'Подсветка клавиатуры',
     diagFnLock: 'Fn-Lock',
     diagCharge: 'Защита батареи',
@@ -188,6 +192,10 @@ const T = IS_RU ? {
     pageDiag: 'Diagnostics',
     groupDiag: 'Hardware and permissions',
     diagRefresh: 'Refresh',
+    diagStart: 'Start',
+    diagStartHint: 'Starts honor-dra-helper.service (asks for password)',
+    diagApplyUdev: 'Apply udev',
+    diagApplyUdevHint: 'Re-triggers udev rules for leds, platform and usb (asks for password)',
     diagKbd: 'Keyboard backlight',
     diagFnLock: 'Fn-Lock',
     diagCharge: 'Battery protection',
@@ -656,13 +664,22 @@ export default class MagicBookPreferences extends ExtensionPreferences {
             title: T.pageDiag,
             icon_name: 'dialog-information-symbolic',
         });
+        const headerBox = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER});
+        const applyUdevBtn = new Gtk.Button({
+            label: T.diagApplyUdev,
+            tooltip_text: T.diagApplyUdevHint,
+            valign: Gtk.Align.CENTER,
+            visible: false,
+        });
         const refreshBtn = new Gtk.Button({
             label: T.diagRefresh,
             valign: Gtk.Align.CENTER,
         });
+        headerBox.append(applyUdevBtn);
+        headerBox.append(refreshBtn);
         const diagGroup = new Adw.PreferencesGroup({
             title: T.groupDiag,
-            header_suffix: refreshBtn,
+            header_suffix: headerBox,
         });
         const diagKbd = makeDiagRow(diagGroup, T.diagKbd, '/sys/class/leds/platform::kbd_backlight');
         const diagFnLock = makeDiagRow(diagGroup, T.diagFnLock, '/sys/devices/platform/huawei-wmi/fn_lock_state');
@@ -672,11 +689,40 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         const diagCam = makeDiagRow(diagGroup, T.diagCam);
         const diagAudio = makeDiagRow(diagGroup, T.diagAudio);
         const diagHelper = makeDiagRow(diagGroup, T.diagHelper, 'honor-dra-helper.service');
+        const startHelperBtn = new Gtk.Button({
+            label: T.diagStart,
+            tooltip_text: T.diagStartHint,
+            valign: Gtk.Align.CENTER,
+            visible: false,
+        });
+        diagHelper.row.add_suffix(startHelperBtn);
         const diagCancellable = new Gio.Cancellable();
         window.connect('close-request', () => {
             diagCancellable.cancel();
             return false;
         });
+
+        const runPkexec = (argv, btn) => {
+            btn.sensitive = false;
+            try {
+                const proc = Gio.Subprocess.new(
+                    ['pkexec', ...argv],
+                    Gio.SubprocessFlags.NONE
+                );
+                proc.wait_check_async(diagCancellable, (p, res) => {
+                    btn.sensitive = true;
+                    try {
+                        p.wait_check_finish(res);
+                    } catch {
+                        // Cancelled or rejected by user
+                    }
+                    refreshDiag();
+                });
+            } catch {
+                btn.sensitive = true;
+                refreshDiag();
+            }
+        };
 
         const refreshDiag = () => {
             const ledDir = '/sys/class/leds/platform::kbd_backlight';
@@ -704,6 +750,8 @@ export default class MagicBookPreferences extends ExtensionPreferences {
             const camRes = probeDiagCamera();
             setStatusLabel(diagCam.label, camRes.text, camRes.kind);
 
+            applyUdevBtn.visible = [kbdRes, fnRes, chRes, camRes].some(r => r.kind === 'warning');
+
             const audioRes = probeDiagAudio();
             setStatusLabel(diagAudio.label, audioRes.text, audioRes.kind);
 
@@ -716,6 +764,7 @@ export default class MagicBookPreferences extends ExtensionPreferences {
                     try {
                         const [, stdout] = p.communicate_utf8_finish(res);
                         const active = (stdout ?? '').trim() === 'active';
+                        startHelperBtn.visible = !active;
                         setStatusLabel(
                             diagHelper.label,
                             active ? T.diagActive : T.diagInactive,
@@ -726,10 +775,22 @@ export default class MagicBookPreferences extends ExtensionPreferences {
                     }
                 });
             } catch {
+                startHelperBtn.visible = false;
                 setStatusLabel(diagHelper.label, T.diagMissing, 'dim-label');
             }
         };
 
+        applyUdevBtn.connect('clicked', () => {
+            runPkexec([
+                '/usr/bin/udevadm', 'trigger',
+                '--subsystem-match=leds',
+                '--subsystem-match=platform',
+                '--subsystem-match=usb',
+            ], applyUdevBtn);
+        });
+        startHelperBtn.connect('clicked', () => {
+            runPkexec(['/usr/bin/systemctl', 'start', 'honor-dra-helper.service'], startHelperBtn);
+        });
         refreshBtn.connect('clicked', refreshDiag);
         refreshDiag();
         diagPage.add(diagGroup);

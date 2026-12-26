@@ -12,6 +12,23 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {
+    ALS_LADDERS,
+    EE_PRESET_NAMES,
+    SCREEN_ALS_SPEEDS,
+    chooseNextInCycle,
+    clamp,
+    computeBatteryWatts,
+    luxToScreenTarget,
+    nextAlsLadder,
+    parseChargeThresholds,
+    parseEasyEffectsActivePreset,
+    parseTimeoutSeconds,
+    pickAutoRefreshRate,
+    pickVrrMode,
+} from './logic.js';
+import {buildPillRow} from './box.js';
+
 const LED_DIR = '/sys/class/leds/platform::kbd_backlight';
 const BRIGHTNESS_PATH = `${LED_DIR}/brightness`;
 const MAX_BRIGHTNESS_PATH = `${LED_DIR}/max_brightness`;
@@ -34,6 +51,7 @@ const STR = IS_RU ? {
     offLong: 'Выключена',
     timerHeader: 'Автовыключение',
     never: 'Никогда',
+    neverShort: '∞',
     sec: s => `${s} с`,
     secLong: s => `${s} секунд`,
     min: m => `${m} мин`,
@@ -56,8 +74,11 @@ const STR = IS_RU ? {
     colorMode: 'Цветовой режим',
     colorModeLabel: name => `Цветовой режим: ${name}`,
     colorStandard: 'Стандартный (sRGB)',
+    colorStandardShort: 'sRGB',
     colorSdrNative: 'Насыщенный (SDR)',
+    colorSdrNativeShort: 'Vivid',
     colorHdr: 'HDR (BT.2100)',
+    colorHdrShort: 'HDR',
     osdColorMode: name => `Цвет: ${name}`,
     audioHeader: 'Звук',
     audioLabel: name => `Звук: ${name}`,
@@ -126,6 +147,7 @@ const STR = IS_RU ? {
     offLong: 'Off',
     timerHeader: 'Auto-off timer',
     never: 'Never',
+    neverShort: '∞',
     sec: s => `${s} s`,
     secLong: s => `${s} seconds`,
     min: m => `${m} min`,
@@ -148,8 +170,11 @@ const STR = IS_RU ? {
     colorMode: 'Color mode',
     colorModeLabel: name => `Color mode: ${name}`,
     colorStandard: 'Standard (sRGB)',
+    colorStandardShort: 'sRGB',
     colorSdrNative: 'Vivid (SDR)',
+    colorSdrNativeShort: 'Vivid',
     colorHdr: 'HDR (BT.2100)',
+    colorHdrShort: 'HDR',
     osdColorMode: name => `Color: ${name}`,
     audioHeader: 'Audio',
     audioLabel: name => `Audio: ${name}`,
@@ -209,7 +234,7 @@ const TIMEOUT_OPTIONS = [
     {seconds: 30, short: STR.sec(30), label: STR.secLong(30)},
     {seconds: 60, short: STR.min(1), label: STR.minLong(1)},
     {seconds: 300, short: STR.min(5), label: STR.minLong(5)},
-    {seconds: 0, short: STR.never, label: STR.never},
+    {seconds: 0, short: STR.neverShort, label: STR.never},
 ];
 
 const BATTERY_PRESETS = [
@@ -218,53 +243,6 @@ const BATTERY_PRESETS = [
     {start: 95, end: 100, label: STR.batTravel, short: STR.batTravelShort},
     {start: 0, end: 100, label: STR.batFull, short: STR.batFullShort},
 ];
-
-// Matches Windows osdservice.exe 3-ladder hysteresis table: [minLux, maxLux, levelIdx] (2=high, 1=low, 0=off)
-const ALS_LADDERS = [
-    [0.0, 110.0, 2],
-    [90.0, 260.0, 1],
-    [240.0, Infinity, 0],
-];
-
-// Perceptual GNOME brightness curve (0..1 on Main.brightnessManager.globalScale): [lux, target]
-const SCREEN_ALS_CURVE = [
-    [0, 0.14],
-    [10, 0.20],
-    [25, 0.28],
-    [50, 0.36],
-    [100, 0.46],
-    [200, 0.58],
-    [400, 0.72],
-    [700, 0.86],
-    [1100, 1.00],
-];
-
-const SCREEN_ALS_SPEEDS = {
-    fast: {interval: 1, alpha: 0.55, steps: 6, stepMs: 50},
-    normal: {interval: 2, alpha: 0.35, steps: 12, stepMs: 50},
-    smooth: {interval: 3, alpha: 0.20, steps: 20, stepMs: 50},
-};
-
-function clamp(val, min, max) {
-    return Math.min(max, Math.max(min, val));
-}
-
-function luxToScreenTarget(lux, minTarget = 0.05) {
-    let val = 1.0;
-    if (lux <= SCREEN_ALS_CURVE[0][0]) {
-        val = SCREEN_ALS_CURVE[0][1];
-    } else {
-        for (let i = 1; i < SCREEN_ALS_CURVE.length; i++) {
-            const [x1, y1] = SCREEN_ALS_CURVE[i];
-            if (lux <= x1) {
-                const [x0, y0] = SCREEN_ALS_CURVE[i - 1];
-                val = y0 + ((lux - x0) / (x1 - x0)) * (y1 - y0);
-                break;
-            }
-        }
-    }
-    return clamp(val, minTarget, 1.0);
-}
 
 function fileExists(path) {
     return GLib.file_test(path, GLib.FileTest.EXISTS);
@@ -285,15 +263,6 @@ function readInt(path, fallback = null) {
         return fallback;
     const val = parseInt(text, 10);
     return Number.isNaN(val) ? fallback : val;
-}
-
-function parseTimeoutSeconds(text) {
-    const match = /^(\d+)([smhd]?)$/.exec(text.trim());
-    if (!match)
-        return null;
-    const multiplier = {s: 1, m: 60, h: 3600, d: 86400}[match[2] || 's'];
-    const seconds = Number(match[1]) * multiplier;
-    return Number.isSafeInteger(seconds) ? seconds : null;
 }
 
 function readFloat(path, fallback = null) {
@@ -395,6 +364,16 @@ function colorModeLabel(mode) {
     return `Mode ${mode}`;
 }
 
+function colorModeShort(mode) {
+    if (mode === 0)
+        return STR.colorStandardShort;
+    if (mode === 2)
+        return STR.colorSdrNativeShort;
+    if (mode === 1)
+        return STR.colorHdrShort;
+    return `${mode}`;
+}
+
 function findHwmonFans() {
     for (const hwDir of listSubdirs('/sys/class/hwmon')) {
         const name = readText(`${hwDir}/name`, '');
@@ -431,10 +410,10 @@ function findCameraDevice() {
 }
 
 const EE_PRESET_SPECS = [
-    ['Honor MagicBook Pro 16 Reconstructed - Standard', () => STR.audioStandard],
-    ['Honor MagicBook Pro 16 Reconstructed - Cinema', () => STR.audioCinema],
-    ['Honor MagicBook Pro 16 Reconstructed - Music', () => STR.audioMusic],
-    ['Honor MagicBook Pro 16 Reconstructed - Night', () => STR.audioNight],
+    [EE_PRESET_NAMES[0], () => STR.audioStandard],
+    [EE_PRESET_NAMES[1], () => STR.audioCinema],
+    [EE_PRESET_NAMES[2], () => STR.audioMusic],
+    [EE_PRESET_NAMES[3], () => STR.audioNight],
 ];
 
 function findEasyEffectsPresets() {
@@ -469,15 +448,7 @@ function findEasyEffectsPresets() {
 }
 
 function readEasyEffectsActivePreset(configPath) {
-    const text = readText(configPath, '');
-    if (!text)
-        return null;
-    for (const line of text.split('\n')) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('lastLoadedOutputPreset='))
-            return trimmed.slice('lastLoadedOutputPreset='.length).trim() || null;
-    }
-    return null;
+    return parseEasyEffectsActivePreset(readText(configPath, ''));
 }
 
 function findHwmonTempInput(hwDir, preferredLabel) {
@@ -516,19 +487,10 @@ function findTempSensors() {
 function readBatteryWatts() {
     const base = `/sys/class/power_supply/${findBatteryName()}`;
     const status = readText(`${base}/status`, '');
-    let watts = null;
     const powerNow = readFloat(`${base}/power_now`, null);
-    if (powerNow !== null) {
-        watts = Math.abs(powerNow) / 1e6;
-    } else {
-        const curNow = readFloat(`${base}/current_now`, null);
-        const voltNow = readFloat(`${base}/voltage_now`, null);
-        if (curNow !== null && voltNow !== null)
-            watts = (Math.abs(curNow) * Math.abs(voltNow)) / 1e12;
-    }
-    if (watts === null || watts < 0.1)
-        return null;
-    return {watts, status};
+    const curNow = readFloat(`${base}/current_now`, null);
+    const voltNow = readFloat(`${base}/voltage_now`, null);
+    return computeBatteryWatts(powerNow, curNow, voltNow, status);
 }
 
 function readNumLockLedFallback() {
@@ -579,35 +541,28 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
 
         this.menu.setHeader('input-keyboard-symbolic', STR.title, '');
 
-        // Section 1: Backlight mode
-        this._modeSection = new PopupMenu.PopupMenuSection();
-        this._autoItem = new PopupMenu.PopupMenuItem(STR.auto);
-        this._lowItem = new PopupMenu.PopupMenuItem(STR.low);
-        this._highItem = new PopupMenu.PopupMenuItem(STR.high);
-        this._offItem = new PopupMenu.PopupMenuItem(STR.offLong);
+        // Section 1: Backlight mode (compact pill row)
+        this._modeRow = buildPillRow([
+            {id: 'auto', short: STR.autoShort, name: STR.auto, onClick: () => this._setMode('auto')},
+            {id: 'low', short: STR.low, name: STR.low, onClick: () => this._setMode('low')},
+            {id: 'high', short: STR.high, name: STR.high, onClick: () => this._setMode('high')},
+            {id: 'off', short: STR.off, name: STR.offLong, onClick: () => this._setMode('off')},
+        ], {label: STR.title, stay: true});
+        this.menu.addMenuItem(this._modeRow.item);
 
-        this._autoItem.connect('activate', () => this._setMode('auto'));
-        this._lowItem.connect('activate', () => this._setMode('low'));
-        this._highItem.connect('activate', () => this._setMode('high'));
-        this._offItem.connect('activate', () => this._setMode('off'));
-
-        this._modeSection.addMenuItem(this._autoItem);
-        this._modeSection.addMenuItem(this._lowItem);
-        this._modeSection.addMenuItem(this._highItem);
-        this._modeSection.addMenuItem(this._offItem);
-        this.menu.addMenuItem(this._modeSection);
-
-        // Section 2: Auto-off timer (stop_timeout)
+        // Section 2: Auto-off timer (compact pill row)
         this._timerSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.timerHeader);
-        this._timerSection = new PopupMenu.PopupMenuSection();
-        this._timeoutItems = TIMEOUT_OPTIONS.map(opt => {
-            const item = new PopupMenu.PopupMenuItem(opt.label);
-            item.connect('activate', () => this._setTimeout(opt.seconds));
-            this._timerSection.addMenuItem(item);
-            return {opt, item};
-        });
+        this._timerRow = buildPillRow(
+            TIMEOUT_OPTIONS.map(opt => ({
+                id: opt.seconds,
+                short: opt.short,
+                name: opt.label,
+                onClick: () => this._setTimeout(opt.seconds),
+            })),
+            {label: STR.timerHeader, stay: true}
+        );
         this.menu.addMenuItem(this._timerSeparator);
-        this.menu.addMenuItem(this._timerSection);
+        this.menu.addMenuItem(this._timerRow.item);
 
         // Section 3: Fn-Lock & Num Lock
         this._fnLockSeparator = new PopupMenu.PopupSeparatorMenuItem();
@@ -723,15 +678,7 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
             return GLib.SOURCE_CONTINUE;
 
         const lux = (raw + this._alsSensor.offset) * this._alsSensor.scale;
-        const [lo, hi] = ALS_LADDERS[this._alsLadder];
-        if (lux < lo || lux > hi) {
-            for (let i = 0; i < ALS_LADDERS.length; i++) {
-                if (lux >= ALS_LADDERS[i][0] && lux <= ALS_LADDERS[i][1]) {
-                    this._alsLadder = i;
-                    break;
-                }
-            }
-        }
+        this._alsLadder = nextAlsLadder(this._alsLadder, lux);
         const levelIdx = ALS_LADDERS[this._alsLadder][2];
         const maxB = readInt(MAX_BRIGHTNESS_PATH, 2);
         const lowB = maxB >= 10 ? 4 : 1;
@@ -902,9 +849,9 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
 
             this.visible = fileExists(BRIGHTNESS_PATH) &&
                 (this._settings?.get_boolean('show-kbd-tile') ?? true);
-            this._autoItem.visible = hasAuto;
+            this._modeRow.setButtonVisible('auto', hasAuto);
             this._timerSeparator.visible = hasTimeout;
-            this._timerSection.actor.visible = hasTimeout;
+            this._timerRow.item.visible = hasTimeout;
             this._fnLockSeparator.visible = hasFnLock || hasNumLock;
             this._fnLockItem.visible = hasFnLock;
             if (hasFnLock)
@@ -945,18 +892,16 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
             this._currentModeKey = modeKey;
 
             this.checked = modeKey !== 'off';
-
-            this._autoItem.setOrnament(modeKey === 'auto' ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-            this._lowItem.setOrnament(modeKey === 'low' ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-            this._highItem.setOrnament(modeKey === 'high' ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-            this._offItem.setOrnament(modeKey === 'off' ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+            this._modeRow.setActive(modeKey);
+            this._modeRow.setCaption(modeKey === 'off' ? STR.offLong : modeText);
 
             let subtitle = modeText;
             if (hasTimeout) {
                 const sec = parseTimeoutSeconds(readText(STOP_TIMEOUT_PATH, ''));
                 if (sec !== null && sec >= 0) {
-                    for (const {opt, item} of this._timeoutItems)
-                        item.setOrnament(opt.seconds === sec ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+                    this._timerRow.setActive(sec);
+                    const opt = TIMEOUT_OPTIONS.find(o => o.seconds === sec);
+                    this._timerRow.setCaption(opt ? opt.label : this._formatTimeoutShort(sec));
                     if (modeKey !== 'off')
                         subtitle = `${modeText} · ${this._formatTimeoutShort(sec)}`;
                 }
@@ -1037,11 +982,11 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
         this.menu.setHeader('computer-symbolic', STR.magicbookTitle, '');
 
-        // Section 1: Display refresh rate, VRR, color mode & auto-brightness
+        // Section 1: Display refresh rate, VRR, color mode & auto-brightness (compact pill rows)
         this._rateSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.rateHeader);
-        this._rateSection = new PopupMenu.PopupMenuSection();
+        this._rateRow = buildPillRow([], {label: STR.rateHeader, stay: true});
         this.menu.addMenuItem(this._rateSeparator);
-        this.menu.addMenuItem(this._rateSection);
+        this.menu.addMenuItem(this._rateRow.item);
 
         this._vrrItem = new PopupMenu.PopupSwitchMenuItem(STR.vrr, false);
         this._vrrItem.connect('toggled', (_item, state) => {
@@ -1051,9 +996,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._vrrItem.visible = false;
         this.menu.addMenuItem(this._vrrItem);
 
-        this._colorModeSubMenu = new PopupMenu.PopupSubMenuMenuItem(STR.colorMode);
-        this._colorModeSubMenu.visible = false;
-        this.menu.addMenuItem(this._colorModeSubMenu);
+        this._colorModeRow = buildPillRow([], {label: STR.colorMode, stay: true});
+        this._colorModeRow.item.visible = false;
+        this.menu.addMenuItem(this._colorModeRow.item);
 
         this._autoBrightItem = new PopupMenu.PopupSwitchMenuItem(STR.autoBrightness, false);
         this._autoBrightItem.connect('toggled', (_item, state) => {
@@ -1075,32 +1020,31 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(this._resetBiasItem);
         this._syncAutoBrightVisibility();
 
-        // Section 1b: Audio (EasyEffects presets) & Webcam
+        // Section 1b: Audio (EasyEffects compact pill row) & Webcam
         this._audioSeparator = new PopupMenu.PopupSeparatorMenuItem();
-        this._audioSubMenu = new PopupMenu.PopupSubMenuMenuItem(STR.audioHeader);
+        this._audioRow = buildPillRow([], {label: STR.audioHeader, stay: true});
         this._cameraItem = new PopupMenu.PopupSwitchMenuItem(STR.camera, true);
         this._cameraItem.connect('toggled', (_item, state) => {
             if (!this._syncingCam)
                 this._setCamera(state);
         });
         this.menu.addMenuItem(this._audioSeparator);
-        this.menu.addMenuItem(this._audioSubMenu);
+        this.menu.addMenuItem(this._audioRow.item);
         this.menu.addMenuItem(this._cameraItem);
         this._buildAudioMenu();
 
-        // Section 2: Battery protection presets (HONOR PC Manager)
+        // Section 2: Battery protection presets (compact pill row)
         this._batSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.batteryHeader);
-        this._batSection = new PopupMenu.PopupMenuSection();
-        this._batItems = [];
+        this._batRow = buildPillRow([], {label: STR.batteryHeader, stay: true});
         this._topOffItem = new PopupMenu.PopupSwitchMenuItem(STR.topOff, false);
         this._topOffItem.connect('toggled', (_item, state) => {
             if (!this._syncingBat)
                 this._setTopOff(state);
         });
-        this._batSection.addMenuItem(this._topOffItem);
         this._rebuildBatteryMenu();
         this.menu.addMenuItem(this._batSeparator);
-        this.menu.addMenuItem(this._batSection);
+        this.menu.addMenuItem(this._batRow.item);
+        this.menu.addMenuItem(this._topOffItem);
 
         // Section 3: Fan speeds, telemetry & battery health (read-only, refreshed while menu is open)
         this._fanSeparator = new PopupMenu.PopupSeparatorMenuItem();
@@ -1238,16 +1182,13 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     }
 
     _rebuildBatteryMenu() {
-        for (const {item} of this._batItems)
-            item.destroy();
-        this._batItems = [];
         const presets = this._getBatteryPresets();
-        presets.forEach((preset, idx) => {
-            const item = new PopupMenu.PopupMenuItem(preset.label);
-            item.connect('activate', () => this._setBatteryPreset(preset));
-            this._batSection.addMenuItem(item, idx);
-            this._batItems.push({preset, item});
-        });
+        this._batRow.setButtons(presets.map(preset => ({
+            id: `${preset.start}-${preset.end}`,
+            short: preset.short,
+            name: preset.label,
+            onClick: () => this._setBatteryPreset(preset),
+        })));
     }
 
     _syncAutoBrightVisibility() {
@@ -1267,40 +1208,33 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     }
 
     _buildAudioMenu() {
-        this._audioSubMenu.menu.removeAll();
-        this._audioItems = [];
-        if (!this._audioPresets)
+        if (!this._audioPresets) {
+            this._audioRow.setButtons([]);
             return;
-        for (const preset of this._audioPresets.presets) {
-            const item = new PopupMenu.PopupMenuItem(preset.label);
-            item.connect('activate', () => this._setAudioPreset(preset));
-            this._audioSubMenu.menu.addMenuItem(item);
-            this._audioItems.push({preset, item});
         }
+        this._audioRow.setButtons(this._audioPresets.presets.map(preset => ({
+            id: preset.name,
+            short: preset.label,
+            name: STR.audioLabel(preset.label),
+            onClick: () => this._setAudioPreset(preset),
+        })));
     }
 
     _syncAudioSeparator() {
-        this._audioSeparator.visible = this._audioSubMenu.visible || this._cameraItem.visible;
+        this._audioSeparator.visible = this._audioRow.item.visible || this._cameraItem.visible;
     }
 
     _syncAudioPresets() {
-        if (!this._audioSubMenu)
+        if (!this._audioRow)
             return;
         const show = this._audioPresets !== null &&
             (this._settings?.get_boolean('show-audio-presets') ?? true);
-        this._audioSubMenu.visible = show;
+        this._audioRow.item.visible = show;
         if (show) {
             const active = readEasyEffectsActivePreset(this._audioPresets.configPath);
-            let activeLabel = null;
-            for (const {preset, item} of this._audioItems) {
-                const match = preset.name === active;
-                item.setOrnament(match ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-                if (match)
-                    activeLabel = preset.label;
-            }
-            this._audioSubMenu.label.text = activeLabel
-                ? STR.audioLabel(activeLabel)
-                : STR.audioHeader;
+            this._audioRow.setActive(active);
+            const activePreset = this._audioPresets.presets.find(p => p.name === active);
+            this._audioRow.setCaption(activePreset ? STR.audioLabel(activePreset.label) : STR.audioHeader);
         }
         this._syncAudioSeparator();
     }
@@ -1334,9 +1268,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         if (!this._audioPresets || this._audioPresets.presets.length === 0)
             return;
         const active = readEasyEffectsActivePreset(this._audioPresets.configPath);
-        const idx = this._audioPresets.presets.findIndex(p => p.name === active);
-        const next = this._audioPresets.presets[(idx + 1) % this._audioPresets.presets.length];
-        this._setAudioPreset(next);
+        const next = chooseNextInCycle(this._audioPresets.presets, active, p => p.name);
+        if (next)
+            this._setAudioPreset(next);
     }
 
     _syncCamera() {
@@ -1397,30 +1331,26 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             const hasBat = fileExists(CHARGE_THRESH_PATH);
             const showBat = hasBat && (this._settings?.get_boolean('show-battery-presets') ?? true);
             this._batSeparator.visible = showBat;
-            this._batSection.actor.visible = showBat;
+            this._batRow.item.visible = showBat;
             this._topOffItem.visible = showBat;
             if (!hasBat) {
                 this._batText = '';
                 this._updateSubtitle();
                 return;
             }
-            const raw = readText(CHARGE_THRESH_PATH, '');
-            const parts = raw.split(/\s+/).map(n => parseInt(n, 10));
-            const start = parts[0];
-            const end = parts[1];
+            const parsed = parseChargeThresholds(readText(CHARGE_THRESH_PATH, ''));
+            const start = parsed ? parsed[0] : NaN;
+            const end = parsed ? parsed[1] : NaN;
             if (this._toppingOff && !(start === 0 && end >= 100)) {
                 this._stopTopOffWatch();
                 this._toppingOff = false;
                 this._savedThresholds = null;
                 this._saveTopOffState(false);
             }
-            let matched = null;
-            for (const {preset, item} of this._batItems) {
-                const isMatch = start === preset.start && end === preset.end;
-                item.setOrnament(isMatch ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-                if (isMatch)
-                    matched = preset;
-            }
+            const presets = this._getBatteryPresets();
+            const matched = presets.find(p => p.start === start && p.end === end) ?? null;
+            this._batRow.setActive(matched ? `${matched.start}-${matched.end}` : null);
+            this._batRow.setCaption(matched ? matched.label : '');
             this._topOffItem.setToggleState(this._toppingOff);
             if (this._toppingOff)
                 this._batText = STR.topOffShort;
@@ -1707,9 +1637,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         if (!monitors || monitors.length === 0) {
             this._displayState = null;
             this._rateSeparator.visible = false;
-            this._rateSection.actor.visible = false;
+            this._rateRow.item.visible = false;
             this._vrrItem.visible = false;
-            this._colorModeSubMenu.visible = false;
+            this._colorModeRow.item.visible = false;
             return;
         }
 
@@ -1742,9 +1672,9 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         if (!curMode) {
             this._displayState = null;
             this._rateSeparator.visible = false;
-            this._rateSection.actor.visible = false;
+            this._rateRow.item.visible = false;
             this._vrrItem.visible = false;
-            this._colorModeSubMenu.visible = false;
+            this._colorModeRow.item.visible = false;
             return;
         }
 
@@ -1773,11 +1703,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         if (candidates.length < 2)
             candidates = collect(null);
 
-        this._rateSection.removeAll();
         const showRates = candidates.length >= 2 &&
             (this._settings?.get_boolean('show-refresh-rate') ?? true);
         this._rateSeparator.visible = showRates;
-        this._rateSection.actor.visible = showRates;
+        this._rateRow.item.visible = showRates;
 
         const showVrr = hasVrrToggle && (this._settings?.get_boolean('show-vrr') ?? true);
         this._vrrItem.visible = showVrr;
@@ -1792,20 +1721,16 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
         const showColor = supportedColorModes.length > 1 &&
             (this._settings?.get_boolean('show-color-mode') ?? true);
-        this._colorModeSubMenu.visible = showColor;
-        this._colorModeSubMenu.menu.removeAll();
-        this._colorModeItems = [];
+        this._colorModeRow.item.visible = showColor;
         if (showColor) {
-            this._colorModeSubMenu.label.text = colorMode !== null
-                ? STR.colorModeLabel(colorModeLabel(colorMode))
-                : STR.colorMode;
-            for (const mode of supportedColorModes) {
-                const item = new PopupMenu.PopupMenuItem(colorModeLabel(mode));
-                item.setOrnament(mode === colorMode ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-                item.connect('activate', () => this._setColorMode(mode));
-                this._colorModeSubMenu.menu.addMenuItem(item);
-                this._colorModeItems.push({mode, item});
-            }
+            this._colorModeRow.setButtons(supportedColorModes.map(mode => ({
+                id: mode,
+                short: colorModeShort(mode),
+                name: colorModeLabel(mode),
+                onClick: () => this._setColorMode(mode),
+            })));
+            this._colorModeRow.setActive(colorMode);
+            this._colorModeRow.setCaption(colorMode !== null ? colorModeLabel(colorMode) : STR.colorMode);
         }
 
         const curHz = Math.round(curRate);
@@ -1840,26 +1765,23 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         if (!showRates)
             return;
 
-        for (const cand of candidates) {
-            const item = new PopupMenu.PopupMenuItem(STR.hz(cand.hz));
-            item.setOrnament(cand.id === curId ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-            item.connect('activate', () => {
-                this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, cand);
-            });
-            this._rateSection.addMenuItem(item);
-        }
+        this._rateRow.setButtons(candidates.map(cand => ({
+            id: cand.id,
+            short: `${cand.hz}`,
+            name: STR.hz(cand.hz),
+            onClick: () => this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, cand),
+        })));
+        this._rateRow.setActive(curId);
+        this._rateRow.setCaption(STR.hz(curHz));
     }
 
     _setVrr(enable) {
         if (!this._displayState?.hasVrrToggle)
             return;
         const {serial, logicalMonitors, currentModes, targetConn, curHz, vrrModes, fixedModes} = this._displayState;
-        const pool = enable ? vrrModes : fixedModes;
-        let best = pool[0];
-        for (const c of pool) {
-            if (Math.abs(c.hz - curHz) < Math.abs(best.hz - curHz))
-                best = c;
-        }
+        const best = pickVrrMode(vrrModes, fixedModes, enable, curHz);
+        if (!best)
+            return;
         this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, best, false, {
             osdLabel: enable ? STR.osdVrrOn : STR.osdVrrOff,
         });
@@ -1883,19 +1805,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             return;
         const {serial, logicalMonitors, currentModes, targetConn, candidates, curId} = this._displayState;
         const wantHz = this._settings.get_int(onBattery ? 'battery-refresh-rate' : 'ac-refresh-rate');
-        let chosen;
-        if (wantHz === 0) {
-            chosen = onBattery ? candidates[0] : candidates[candidates.length - 1];
-        } else {
-            chosen = candidates.find(c => c.hz === wantHz);
-            if (!chosen) {
-                chosen = candidates[0];
-                for (const c of candidates) {
-                    if (Math.abs(c.hz - wantHz) < Math.abs(chosen.hz - wantHz))
-                        chosen = c;
-                }
-            }
-        }
+        const chosen = pickAutoRefreshRate(candidates, onBattery, wantHz);
         if (chosen && chosen.id !== curId)
             this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, chosen, false);
     }
