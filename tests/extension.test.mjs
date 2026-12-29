@@ -452,6 +452,10 @@ function makeEnv({hasOrientation = true} = {}) {
                     this.state = state;
                 }
                 setToggleState(v) { this.state = v; }
+                toggle() {
+                    this.state = !this.state;
+                    this.emit('toggled', this.state);
+                }
             },
         },
         QuickSettings: {
@@ -609,6 +613,15 @@ test('MagicBookKbdToggle pill rows, Num Lock virtual key, OSD gating, cleanup', 
     lowBtn.hover = false;
     lowBtn.emit('notify::hover');
 
+    // staySwitch toggles without emitting 'activate' (keeps Quick Settings open)
+    let fnActivated = 0;
+    kbd._fnLockItem.connect('activate', () => { fnActivated++; });
+    const prevFn = kbd._fnLockItem.state;
+    kbd._fnLockItem.activate();
+    assert.equal(kbd._fnLockItem.state, !prevFn);
+    assert.equal(fnActivated, 0);
+    m.osdCalls.length = 0;
+
     // Num Lock toggle sends PRESS+RELEASE KEY_Num_Lock and OSD
     kbd._setNumLock(true);
     assert.equal(m.virtualKeyEvents.length, 2);
@@ -710,7 +723,10 @@ test('MagicBookControlToggle pill rows, telemetry, camera, audio, ALS, VRR, colo
     ctrl._tickScreenAls();
     assert.ok(Math.abs(ctrl._screenAlsBias - 0.76) < 0.02);
     assert.equal(ctrl._resetBiasItem.visible, true);
-    ctrl._resetBiasItem.emit('activate');
+    let biasActivated = 0;
+    ctrl._resetBiasItem.connect('activate', () => { biasActivated++; });
+    ctrl._resetBiasItem.activate();
+    assert.equal(biasActivated, 0);
     assert.equal(ctrl._screenAlsBias, 0.0);
     assert.equal(ctrl._resetBiasItem.visible, false);
 
@@ -755,9 +771,14 @@ test('MagicBookControlToggle pill rows, telemetry, camera, audio, ALS, VRR, colo
     const fakeLm = [[0, 0, 1.5, 0, true, [['eDP-1', 'TMA', 'TL160', '0']], {}]];
     ctrl._populateDisplayMenu(7, fakeMonitors, fakeLm);
     assert.equal(ctrl._rateRow.item.visible, true);
-    assert.equal(ctrl._rateRow.getButton('3072x1920@119.999+vrr').checked, true);
+    const rateBtn120 = ctrl._rateRow.getButton('3072x1920@119.999+vrr');
+    assert.equal(rateBtn120.checked, true);
     assert.equal(ctrl._colorModeRow.item.visible, true);
     assert.equal(ctrl._colorModeRow.getButton(0).checked, true);
+
+    // Repeated _populateDisplayMenu with identical modes reuses pill button instances
+    ctrl._populateDisplayMenu(8, fakeMonitors, fakeLm);
+    assert.equal(ctrl._rateRow.getButton('3072x1920@119.999+vrr'), rateBtn120);
 
     m.sessionDbusCalls.length = 0;
     ctrl._setVrr(false);

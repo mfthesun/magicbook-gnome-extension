@@ -27,7 +27,7 @@ import {
     pickAutoRefreshRate,
     pickVrrMode,
 } from './logic.js';
-import {buildPillRow} from './box.js';
+import {buildPillRow, stayItem, staySwitch} from './box.js';
 
 const LED_DIR = '/sys/class/leds/platform::kbd_backlight';
 const BRIGHTNESS_PATH = `${LED_DIR}/brightness`;
@@ -51,7 +51,7 @@ const STR = IS_RU ? {
     offLong: 'Выключена',
     timerHeader: 'Автовыключение',
     never: 'Никогда',
-    neverShort: '∞',
+    neverShort: 'Выкл',
     sec: s => `${s} с`,
     secLong: s => `${s} секунд`,
     min: m => `${m} мин`,
@@ -74,7 +74,7 @@ const STR = IS_RU ? {
     colorMode: 'Цветовой режим',
     colorModeLabel: name => `Цветовой режим: ${name}`,
     colorStandard: 'Стандартный (sRGB)',
-    colorStandardShort: 'sRGB',
+    colorStandardShort: 'Стандарт',
     colorSdrNative: 'Насыщенный (SDR)',
     colorSdrNativeShort: 'Vivid',
     colorHdr: 'HDR (BT.2100)',
@@ -131,8 +131,8 @@ const STR = IS_RU ? {
         const word = (mod100 >= 11 && mod100 <= 14) ? 'циклов'
             : (mod10 === 1 ? 'цикл' : (mod10 >= 2 && mod10 <= 4 ? 'цикла' : 'циклов'));
         return cycles >= 0
-            ? `Батарея: здоровье ${pct}% · ${cycles} ${word}`
-            : `Батарея: здоровье ${pct}%`;
+            ? `Батарея: ${pct}% · ${cycles} ${word}`
+            : `Батарея: ${pct}%`;
     },
     preferences: 'Настройки…',
     permTitle: 'Нет прав на запись sysfs',
@@ -147,7 +147,7 @@ const STR = IS_RU ? {
     offLong: 'Off',
     timerHeader: 'Auto-off timer',
     never: 'Never',
-    neverShort: '∞',
+    neverShort: 'Off',
     sec: s => `${s} s`,
     secLong: s => `${s} seconds`,
     min: m => `${m} min`,
@@ -170,7 +170,7 @@ const STR = IS_RU ? {
     colorMode: 'Color mode',
     colorModeLabel: name => `Color mode: ${name}`,
     colorStandard: 'Standard (sRGB)',
-    colorStandardShort: 'sRGB',
+    colorStandardShort: 'Standard',
     colorSdrNative: 'Vivid (SDR)',
     colorSdrNativeShort: 'Vivid',
     colorHdr: 'HDR (BT.2100)',
@@ -547,7 +547,7 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
             {id: 'low', short: STR.low, name: STR.low, onClick: () => this._setMode('low')},
             {id: 'high', short: STR.high, name: STR.high, onClick: () => this._setMode('high')},
             {id: 'off', short: STR.off, name: STR.offLong, onClick: () => this._setMode('off')},
-        ], {label: STR.title, stay: true});
+        ], {label: STR.title, stay: true, showCaption: false});
         this.menu.addMenuItem(this._modeRow.item);
 
         // Section 2: Auto-off timer (compact pill row)
@@ -559,19 +559,19 @@ class MagicBookKbdToggle extends QuickSettings.QuickMenuToggle {
                 name: opt.label,
                 onClick: () => this._setTimeout(opt.seconds),
             })),
-            {label: STR.timerHeader, stay: true}
+            {label: STR.timerHeader, stay: true, showCaption: false}
         );
         this.menu.addMenuItem(this._timerSeparator);
         this.menu.addMenuItem(this._timerRow.item);
 
         // Section 3: Fn-Lock & Num Lock
         this._fnLockSeparator = new PopupMenu.PopupSeparatorMenuItem();
-        this._fnLockItem = new PopupMenu.PopupSwitchMenuItem(STR.fnLock, false);
+        this._fnLockItem = staySwitch(STR.fnLock, false);
         this._fnLockItem.connect('toggled', (_item, state) => {
             if (!this._syncing)
                 this._setFnLock(state);
         });
-        this._numLockItem = new PopupMenu.PopupSwitchMenuItem(STR.numLock, Boolean(this._lastNumLock));
+        this._numLockItem = staySwitch(STR.numLock, Boolean(this._lastNumLock));
         this._numLockItem.connect('toggled', (_item, state) => {
             if (!this._syncing)
                 this._setNumLock(state);
@@ -976,19 +976,17 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._tempSensors = findTempSensors();
         this._cameraDev = findCameraDevice();
         this._audioPresets = findEasyEffectsPresets();
-        this._audioItems = [];
-        this._colorModeItems = [];
         this._settingsSignals = [];
 
         this.menu.setHeader('computer-symbolic', STR.magicbookTitle, '');
 
         // Section 1: Display refresh rate, VRR, color mode & auto-brightness (compact pill rows)
         this._rateSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.rateHeader);
-        this._rateRow = buildPillRow([], {label: STR.rateHeader, stay: true});
+        this._rateRow = buildPillRow([], {label: STR.rateHeader, stay: true, showCaption: false});
         this.menu.addMenuItem(this._rateSeparator);
         this.menu.addMenuItem(this._rateRow.item);
 
-        this._vrrItem = new PopupMenu.PopupSwitchMenuItem(STR.vrr, false);
+        this._vrrItem = staySwitch(STR.vrr, false);
         this._vrrItem.connect('toggled', (_item, state) => {
             if (!this._syncingDisplay)
                 this._setVrr(state);
@@ -996,20 +994,21 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._vrrItem.visible = false;
         this.menu.addMenuItem(this._vrrItem);
 
-        this._colorModeRow = buildPillRow([], {label: STR.colorMode, stay: true});
+        this._colorModeSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.colorMode);
+        this._colorModeSeparator.visible = false;
+        this._colorModeRow = buildPillRow([], {label: STR.colorMode, stay: true, showCaption: false});
         this._colorModeRow.item.visible = false;
+        this.menu.addMenuItem(this._colorModeSeparator);
         this.menu.addMenuItem(this._colorModeRow.item);
 
-        this._autoBrightItem = new PopupMenu.PopupSwitchMenuItem(STR.autoBrightness, false);
+        this._autoBrightItem = staySwitch(STR.autoBrightness, false);
         this._autoBrightItem.connect('toggled', (_item, state) => {
             if (!this._syncingAls)
                 this._setScreenAutoBrightness(state, true);
         });
         this.menu.addMenuItem(this._autoBrightItem);
 
-        this._resetBiasItem = new PopupMenu.PopupMenuItem('');
-        this._resetBiasItem.visible = false;
-        this._resetBiasItem.connect('activate', () => {
+        this._resetBiasItem = stayItem('', () => {
             this._screenAlsBias = 0.0;
             this._screenAlsTarget = -1.0;
             this._syncResetBiasItem();
@@ -1017,13 +1016,14 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 this._tickScreenAls();
             showOsd('display-brightness-symbolic', STR.osdResetAlsBias, this._settings);
         });
+        this._resetBiasItem.visible = false;
         this.menu.addMenuItem(this._resetBiasItem);
         this._syncAutoBrightVisibility();
 
         // Section 1b: Audio (EasyEffects compact pill row) & Webcam
-        this._audioSeparator = new PopupMenu.PopupSeparatorMenuItem();
-        this._audioRow = buildPillRow([], {label: STR.audioHeader, stay: true});
-        this._cameraItem = new PopupMenu.PopupSwitchMenuItem(STR.camera, true);
+        this._audioSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.audioHeader);
+        this._audioRow = buildPillRow([], {label: STR.audioHeader, stay: true, showCaption: false});
+        this._cameraItem = staySwitch(STR.camera, true);
         this._cameraItem.connect('toggled', (_item, state) => {
             if (!this._syncingCam)
                 this._setCamera(state);
@@ -1035,8 +1035,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
         // Section 2: Battery protection presets (compact pill row)
         this._batSeparator = new PopupMenu.PopupSeparatorMenuItem(STR.batteryHeader);
-        this._batRow = buildPillRow([], {label: STR.batteryHeader, stay: true});
-        this._topOffItem = new PopupMenu.PopupSwitchMenuItem(STR.topOff, false);
+        this._batRow = buildPillRow([], {label: STR.batteryHeader, stay: true, showCaption: false});
+        this._topOffItem = staySwitch(STR.topOff, false);
         this._topOffItem.connect('toggled', (_item, state) => {
             if (!this._syncingBat)
                 this._setTopOff(state);
@@ -1215,12 +1215,14 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._audioRow.setButtons(this._audioPresets.presets.map(preset => ({
             id: preset.name,
             short: preset.label,
-            name: STR.audioLabel(preset.label),
+            name: preset.label,
             onClick: () => this._setAudioPreset(preset),
         })));
     }
 
     _syncAudioSeparator() {
+        if (this._audioSeparator.label)
+            this._audioSeparator.label.text = this._audioRow.item.visible ? STR.audioHeader : '';
         this._audioSeparator.visible = this._audioRow.item.visible || this._cameraItem.visible;
     }
 
@@ -1234,7 +1236,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             const active = readEasyEffectsActivePreset(this._audioPresets.configPath);
             this._audioRow.setActive(active);
             const activePreset = this._audioPresets.presets.find(p => p.name === active);
-            this._audioRow.setCaption(activePreset ? STR.audioLabel(activePreset.label) : STR.audioHeader);
+            this._audioRow.setCaption(activePreset?.label ?? '');
         }
         this._syncAudioSeparator();
     }
@@ -1639,6 +1641,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._rateSeparator.visible = false;
             this._rateRow.item.visible = false;
             this._vrrItem.visible = false;
+            this._colorModeSeparator.visible = false;
             this._colorModeRow.item.visible = false;
             return;
         }
@@ -1674,6 +1677,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._rateSeparator.visible = false;
             this._rateRow.item.visible = false;
             this._vrrItem.visible = false;
+            this._colorModeSeparator.visible = false;
             this._colorModeRow.item.visible = false;
             return;
         }
@@ -1721,6 +1725,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
         const showColor = supportedColorModes.length > 1 &&
             (this._settings?.get_boolean('show-color-mode') ?? true);
+        this._colorModeSeparator.visible = showColor;
         this._colorModeRow.item.visible = showColor;
         if (showColor) {
             this._colorModeRow.setButtons(supportedColorModes.map(mode => ({
@@ -1767,7 +1772,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
         this._rateRow.setButtons(candidates.map(cand => ({
             id: cand.id,
-            short: `${cand.hz}`,
+            short: STR.hz(cand.hz),
             name: STR.hz(cand.hz),
             onClick: () => this._applyRefreshRate(serial, logicalMonitors, currentModes, targetConn, cand),
         })));

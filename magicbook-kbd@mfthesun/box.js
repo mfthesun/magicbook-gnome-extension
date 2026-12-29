@@ -20,11 +20,32 @@ export function vbox(params = {}) {
 }
 
 /**
+ * Switch menu item that toggles without closing its parent Quick Settings menu.
+ */
+export function staySwitch(label, active = false) {
+    const item = new PopupMenu.PopupSwitchMenuItem(label, active);
+    item.activate = function () {
+        if (!this._switch || this._switch.mapped)
+            this.toggle();
+    };
+    return item;
+}
+
+/**
+ * Action menu item that runs `onActivate` without closing its parent menu.
+ */
+export function stayItem(label, onActivate) {
+    const item = new PopupMenu.PopupMenuItem(label);
+    item.activate = () => onActivate?.();
+    return item;
+}
+
+/**
  * Compact single-line row of pill buttons with a dynamic caption label on the right.
  * Hovering or focusing a pill updates the caption with `hint || name`; clicking runs
  * `onClick()` and keeps the menu open when `stay` is true.
  */
-export function buildPillRow(buttons = [], {caption = '', stay = true, label = '', onActivate = null} = {}) {
+export function buildPillRow(buttons = [], {caption = '', stay = true, label = '', showCaption = true, onActivate = null} = {}) {
     const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
     item.add_style_class_name?.('magicbook-pill-row');
     if (label)
@@ -32,6 +53,7 @@ export function buildPillRow(buttons = [], {caption = '', stay = true, label = '
 
     const box = new St.BoxLayout({
         style_class: 'magicbook-pill-box',
+        x_expand: false,
         y_align: Clutter.ActorAlign?.CENTER,
     });
     item.add_child?.(box);
@@ -45,12 +67,15 @@ export function buildPillRow(buttons = [], {caption = '', stay = true, label = '
     if (captionLabel.clutter_text)
         captionLabel.clutter_text.ellipsize = Pango.EllipsizeMode?.END;
     captionLabel.opacity = 190;
-    item.add_child?.(captionLabel);
+    captionLabel.visible = showCaption;
+    if (showCaption)
+        item.add_child?.(captionLabel);
 
     let defaultCaption = caption;
     let activeId = null;
     const entries = new Map();
     const order = [];
+    const ids = [];
 
     const setCaption = text => {
         defaultCaption = text ?? '';
@@ -84,22 +109,43 @@ export function buildPillRow(buttons = [], {caption = '', stay = true, label = '
     };
 
     const setButtons = list => {
+        if (list.length === ids.length &&
+            list.every((b, idx) => b.id === ids[idx] && b.short === entries.get(ids[idx]).spec.short)) {
+            list.forEach(b => {
+                const entry = entries.get(b.id);
+                entry.spec = b;
+                entry.button.accessible_name = b.name || b.short;
+            });
+            return;
+        }
+
         for (const entry of entries.values())
             entry.button.destroy?.();
         entries.clear();
         order.length = 0;
+        ids.length = 0;
 
         list.forEach((b, idx) => {
+            const pillLabel = new St.Label({
+                text: b.short,
+                y_align: Clutter.ActorAlign?.CENTER,
+            });
+            if (pillLabel.clutter_text) {
+                if (Pango.EllipsizeMode?.NONE !== undefined)
+                    pillLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+                pillLabel.clutter_text.line_wrap = false;
+            }
             const btn = new St.Button({
                 style_class: 'button magicbook-pill',
-                label: b.short,
+                child: pillLabel,
                 can_focus: true,
                 toggle_mode: true,
                 checked: b.id === activeId,
                 accessible_name: b.name || b.short,
             });
             const over = () => {
-                captionLabel.text = b.hint || b.name || defaultCaption;
+                const cur = entries.get(b.id)?.spec ?? b;
+                captionLabel.text = cur.hint || cur.name || defaultCaption;
             };
             const back = () => {
                 captionLabel.text = defaultCaption;
@@ -121,14 +167,16 @@ export function buildPillRow(buttons = [], {caption = '', stay = true, label = '
                 return Clutter.EVENT_PROPAGATE;
             });
             btn.connect('clicked', () => {
+                const cur = entries.get(b.id)?.spec ?? b;
                 btn.checked = b.id === activeId;
-                b.onClick?.();
+                cur.onClick?.();
                 if (!stay)
                     onActivate?.();
             });
             box.add_child?.(btn);
             entries.set(b.id, {spec: b, button: btn});
             order.push(btn);
+            ids.push(b.id);
         });
     };
 

@@ -25,7 +25,8 @@ const T = IS_RU ? {
     showNumLock: 'Переключатель Num Lock',
     showRefreshRate: 'Частота обновления экрана',
     showVrr: 'Переключатель VRR (переменная частота)',
-    showColorMode: 'Цветовой режим дисплея (sRGB / HDR)',
+    showColorMode: 'Цветовой режим дисплея (Стандарт / Vivid / HDR)',
+    showColorModeSub: 'В стандартном режиме применяется системный ICC-профиль',
     showScreenAuto: 'Переключатель автояркости экрана',
     showAudioPresets: 'Пресеты звука EasyEffects',
     showCameraToggle: 'Переключатель веб-камеры',
@@ -65,6 +66,7 @@ const T = IS_RU ? {
     groupKbdRestore: 'Клавиатура и восстановление',
     skipAutoCycle: 'Пропускать «Авто» в цикле подсветки',
     restoreRate: 'Восстанавливать частоту экрана при входе',
+    restoreRateSub: 'Отключается при активной автосмене частоты от питания',
     restoreBattery: 'Восстанавливать пороги зарядки при входе',
     groupPowerAuto: 'Автоматизация по питанию',
     autoRatePower: 'Автосмена частоты экрана (сеть ↔ батарея)',
@@ -94,6 +96,8 @@ const T = IS_RU ? {
     diagAls: 'Датчик освещённости (ALS)',
     diagCam: 'Веб-камера',
     diagAudio: 'Пресеты EasyEffects',
+    diagIcc: 'Цветовой профиль (ICC)',
+    diagIccEdid: 'EDID (по умолчанию)',
     diagHelper: 'Служба honor-dra-helper',
     diagRw: 'OK (чтение/запись)',
     diagRo: 'Только чтение (нет udev-прав)',
@@ -134,7 +138,8 @@ const T = IS_RU ? {
     showNumLock: 'Num Lock switch',
     showRefreshRate: 'Display refresh rate',
     showVrr: 'Variable refresh rate (VRR) switch',
-    showColorMode: 'Display color mode (sRGB / HDR)',
+    showColorMode: 'Display color mode (Standard / Vivid / HDR)',
+    showColorModeSub: 'System ICC profile is used in Standard mode',
     showScreenAuto: 'Screen auto-brightness switch',
     showAudioPresets: 'EasyEffects audio presets',
     showCameraToggle: 'Webcam toggle',
@@ -174,6 +179,7 @@ const T = IS_RU ? {
     groupKbdRestore: 'Keyboard & startup restore',
     skipAutoCycle: 'Skip Auto mode when cycling backlight',
     restoreRate: 'Restore refresh rate on login',
+    restoreRateSub: 'Overridden when AC ↔ battery refresh-rate switching is enabled',
     restoreBattery: 'Restore battery thresholds on login',
     groupPowerAuto: 'Power-state automation',
     autoRatePower: 'Auto-switch refresh rate (AC ↔ battery)',
@@ -203,6 +209,8 @@ const T = IS_RU ? {
     diagAls: 'Ambient light sensor (ALS)',
     diagCam: 'Webcam',
     diagAudio: 'EasyEffects presets',
+    diagIcc: 'Color profile (ICC)',
+    diagIccEdid: 'EDID (default)',
     diagHelper: 'honor-dra-helper service',
     diagRw: 'OK (read/write)',
     diagRo: 'Read-only (check udev)',
@@ -516,6 +524,34 @@ function probeDiagAudio() {
     return {text: T.diagMissing, kind: 'dim-label'};
 }
 
+function filterProfileOptions(options, supported, currentVal) {
+    if (!supported || supported.length === 0)
+        return options;
+    const allowed = new Set(['keep', ...supported]);
+    if (currentVal)
+        allowed.add(currentVal);
+    return options.filter(([id]) => allowed.has(id));
+}
+
+function readSupportedPowerProfiles() {
+    const raw = readText('/sys/firmware/acpi/platform_profile_choices', '');
+    if (!raw)
+        return [];
+    return raw.split(/\s+/).filter(Boolean);
+}
+
+function parseColormgrDisplayProfile(stdout) {
+    const lines = (stdout ?? '').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+        if (/^\s*Profile 1:/i.test(lines[i])) {
+            const next = (lines[i + 1] ?? '').trim();
+            if (next && (next.endsWith('.icc') || next.endsWith('.icm')))
+                return next;
+        }
+    }
+    return null;
+}
+
 export default class MagicBookPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
@@ -540,7 +576,7 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         const numLockRow = addSwitch(sectionsGroup, settings, 'show-num-lock', T.showNumLock);
         const refreshRateRow = addSwitch(sectionsGroup, settings, 'show-refresh-rate', T.showRefreshRate);
         const vrrRow = addSwitch(sectionsGroup, settings, 'show-vrr', T.showVrr);
-        const colorModeRow = addSwitch(sectionsGroup, settings, 'show-color-mode', T.showColorMode);
+        const colorModeRow = addSwitch(sectionsGroup, settings, 'show-color-mode', T.showColorMode, T.showColorModeSub);
         const screenAutoRow = addSwitch(sectionsGroup, settings, 'show-screen-auto-brightness', T.showScreenAuto);
         const audioRow = addSwitch(sectionsGroup, settings, 'show-audio-presets', T.showAudioPresets);
         const cameraRow = addSwitch(sectionsGroup, settings, 'show-camera-toggle', T.showCameraToggle);
@@ -555,9 +591,20 @@ export default class MagicBookPreferences extends ExtensionPreferences {
             settings.bind('show-kbd-tile', row, 'sensitive', Gio.SettingsBindFlags.GET);
         for (const row of [
             refreshRateRow, vrrRow, colorModeRow, screenAutoRow, audioRow, cameraRow,
-            batPresetsRow, fanSpeedsRow, fansSubRow, tempsRow, wattsRow, luxRow, batHealthRow,
+            batPresetsRow, fanSpeedsRow, fansSubRow, tempsRow, luxRow, batHealthRow,
         ])
             settings.bind('show-laptop-tile', row, 'sensitive', Gio.SettingsBindFlags.GET);
+        const syncWattsSensitive = () => {
+            wattsRow.sensitive = settings.get_boolean('show-laptop-tile') &&
+                settings.get_boolean('show-battery-health');
+        };
+        syncWattsSensitive();
+        const wattsSig1 = settings.connect('changed::show-laptop-tile', syncWattsSensitive);
+        const wattsSig2 = settings.connect('changed::show-battery-health', syncWattsSensitive);
+        wattsRow.connect('destroy', () => {
+            settings.disconnect(wattsSig1);
+            settings.disconnect(wattsSig2);
+        });
         uiPage.add(sectionsGroup);
 
         const osdGroup = new Adw.PreferencesGroup({title: T.groupOsd});
@@ -599,7 +646,13 @@ export default class MagicBookPreferences extends ExtensionPreferences {
 
         const restoreGroup = new Adw.PreferencesGroup({title: T.groupKbdRestore});
         addSwitch(restoreGroup, settings, 'kbd-skip-auto-in-cycle', T.skipAutoCycle);
-        addSwitch(restoreGroup, settings, 'restore-refresh-rate', T.restoreRate);
+        const restoreRateRow = addSwitch(restoreGroup, settings, 'restore-refresh-rate', T.restoreRate, T.restoreRateSub);
+        settings.bind(
+            'auto-refresh-rate-on-power',
+            restoreRateRow,
+            'sensitive',
+            Gio.SettingsBindFlags.GET | Gio.SettingsBindFlags.INVERT_BOOLEAN
+        );
         addSwitch(restoreGroup, settings, 'restore-charge-thresholds', T.restoreBattery);
         behaviorPage.add(restoreGroup);
 
@@ -610,8 +663,11 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         settings.bind('auto-refresh-rate-on-power', acRateRow, 'sensitive', Gio.SettingsBindFlags.GET);
         settings.bind('auto-refresh-rate-on-power', batRateRow, 'sensitive', Gio.SettingsBindFlags.GET);
         addSwitch(powerAutoGroup, settings, 'auto-power-profile-on-power', T.autoProfilePower);
-        const acProfRow = addCombo(powerAutoGroup, settings, 'ac-power-profile', T.acProfile, AC_PROFILE_OPTIONS);
-        const batProfRow = addCombo(powerAutoGroup, settings, 'battery-power-profile', T.batProfile, BAT_PROFILE_OPTIONS);
+        const supportedProfiles = readSupportedPowerProfiles();
+        const acProfileOpts = filterProfileOptions(AC_PROFILE_OPTIONS, supportedProfiles, settings.get_string('ac-power-profile'));
+        const batProfileOpts = filterProfileOptions(BAT_PROFILE_OPTIONS, supportedProfiles, settings.get_string('battery-power-profile'));
+        const acProfRow = addCombo(powerAutoGroup, settings, 'ac-power-profile', T.acProfile, acProfileOpts);
+        const batProfRow = addCombo(powerAutoGroup, settings, 'battery-power-profile', T.batProfile, batProfileOpts);
         settings.bind('auto-power-profile-on-power', acProfRow, 'sensitive', Gio.SettingsBindFlags.GET);
         settings.bind('auto-power-profile-on-power', batProfRow, 'sensitive', Gio.SettingsBindFlags.GET);
         behaviorPage.add(powerAutoGroup);
@@ -688,6 +744,7 @@ export default class MagicBookPreferences extends ExtensionPreferences {
         const diagAls = makeDiagRow(diagGroup, T.diagAls);
         const diagCam = makeDiagRow(diagGroup, T.diagCam);
         const diagAudio = makeDiagRow(diagGroup, T.diagAudio);
+        const diagIcc = makeDiagRow(diagGroup, T.diagIcc);
         const diagHelper = makeDiagRow(diagGroup, T.diagHelper, 'honor-dra-helper.service');
         const startHelperBtn = new Gtk.Button({
             label: T.diagStart,
@@ -754,6 +811,37 @@ export default class MagicBookPreferences extends ExtensionPreferences {
 
             const audioRes = probeDiagAudio();
             setStatusLabel(diagAudio.label, audioRes.text, audioRes.kind);
+
+            try {
+                const proc = Gio.Subprocess.new(
+                    ['colormgr', 'get-devices-by-kind', 'display'],
+                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
+                );
+                proc.communicate_utf8_async(null, diagCancellable, (p, res) => {
+                    try {
+                        const [, stdout] = p.communicate_utf8_finish(res);
+                        const iccPath = parseColormgrDisplayProfile(stdout);
+                        if (!iccPath) {
+                            diagIcc.row.subtitle = '';
+                            setStatusLabel(diagIcc.label, T.diagMissing, 'dim-label');
+                            return;
+                        }
+                        diagIcc.row.subtitle = iccPath;
+                        const base = iccPath.split('/').pop() ?? iccPath;
+                        if (base.startsWith('edid-')) {
+                            setStatusLabel(diagIcc.label, T.diagIccEdid, 'dim-label');
+                        } else {
+                            const nice = base.replace(/\.(icc|icm)$/i, '').replace(/_/g, ' ');
+                            setStatusLabel(diagIcc.label, nice, 'success');
+                        }
+                    } catch {
+                        // Cancelled or unavailable
+                    }
+                });
+            } catch {
+                diagIcc.row.subtitle = '';
+                setStatusLabel(diagIcc.label, T.diagMissing, 'dim-label');
+            }
 
             try {
                 const proc = Gio.Subprocess.new(
