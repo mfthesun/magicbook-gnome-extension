@@ -7,6 +7,8 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {parseColormgrDisplayProfile} from './logic.js';
+
 const IS_RU = GLib.get_language_names().some(l => l.startsWith('ru'));
 
 const T = IS_RU ? {
@@ -304,6 +306,8 @@ const RESET_KEYS = [
     'auto-power-profile-on-power', 'ac-power-profile', 'battery-power-profile',
     'screen-auto-brightness', 'screen-auto-min-brightness', 'screen-auto-speed',
     'custom-battery-enabled', 'custom-battery-start', 'custom-battery-end',
+    'kbd-auto-mode', 'charge-start-threshold', 'charge-end-threshold',
+    'preferred-refresh-rate',
 ];
 
 function addSwitch(group, settings, key, title, subtitle = null) {
@@ -518,7 +522,7 @@ function probeDiagAudio() {
         `${GLib.get_user_config_dir()}/easyeffects/output`,
     ]) {
         const count = names.filter(n => fileExists(`${dir}/${n}`)).length;
-        if (count > 0)
+        if (count >= 2)
             return {text: T.diagPresetsFound(count), kind: 'success'};
     }
     return {text: T.diagMissing, kind: 'dim-label'};
@@ -534,22 +538,28 @@ function filterProfileOptions(options, supported, currentVal) {
 }
 
 function readSupportedPowerProfiles() {
-    const raw = readText('/sys/firmware/acpi/platform_profile_choices', '');
-    if (!raw)
-        return [];
-    return raw.split(/\s+/).filter(Boolean);
-}
-
-function parseColormgrDisplayProfile(stdout) {
-    const lines = (stdout ?? '').split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-        if (/^\s*Profile 1:/i.test(lines[i])) {
-            const next = (lines[i + 1] ?? '').trim();
-            if (next && (next.endsWith('.icc') || next.endsWith('.icm')))
-                return next;
-        }
+    try {
+        const reply = Gio.DBus.system.call_sync(
+            'org.freedesktop.UPower.PowerProfiles',
+            '/org/freedesktop/UPower/PowerProfiles',
+            'org.freedesktop.DBus.Properties',
+            'Get',
+            new GLib.Variant('(ss)', ['org.freedesktop.UPower.PowerProfiles', 'Profiles']),
+            null,
+            Gio.DBusCallFlags.NONE,
+            1000,
+            null
+        );
+        const [value] = reply.recursiveUnpack();
+        const profiles = (Array.isArray(value) ? value : [])
+            .map(entry => entry?.Profile?.deepUnpack?.() ?? entry?.Profile)
+            .filter(p => typeof p === 'string' && p.length > 0);
+        if (profiles.length > 0)
+            return profiles;
+    } catch {
+        // Fall back to standard PPD profiles when D-Bus is unavailable
     }
-    return null;
+    return ['power-saver', 'balanced', 'performance'];
 }
 
 export default class MagicBookPreferences extends ExtensionPreferences {
@@ -813,10 +823,11 @@ export default class MagicBookPreferences extends ExtensionPreferences {
             setStatusLabel(diagAudio.label, audioRes.text, audioRes.kind);
 
             try {
-                const proc = Gio.Subprocess.new(
-                    ['colormgr', 'get-devices-by-kind', 'display'],
-                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
-                );
+                const launcher = new Gio.SubprocessLauncher({
+                    flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
+                });
+                launcher.setenv('LC_ALL', 'C', true);
+                const proc = launcher.spawnv(['colormgr', 'get-devices-by-kind', 'display']);
                 proc.communicate_utf8_async(null, diagCancellable, (p, res) => {
                     try {
                         const [, stdout] = p.communicate_utf8_finish(res);

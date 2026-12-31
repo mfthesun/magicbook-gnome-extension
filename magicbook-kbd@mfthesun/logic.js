@@ -72,12 +72,12 @@ export function nextAlsLadder(curLadder, lux) {
 export function parseTimeoutSeconds(text) {
     if (typeof text !== 'string')
         return null;
-    const match = /^(\d+)([smhd]?)$/.exec(text.trim());
+    const match = /^(\d+)([smh]?)$/.exec(text.trim());
     if (!match)
         return null;
-    const multiplier = {s: 1, m: 60, h: 3600, d: 86400}[match[2] || 's'];
+    const multiplier = {s: 1, m: 60, h: 3600}[match[2] || 's'];
     const seconds = Number(match[1]) * multiplier;
-    return Number.isSafeInteger(seconds) ? seconds : null;
+    return Number.isSafeInteger(seconds) && seconds <= 65535 ? seconds : null;
 }
 
 export function parseChargeThresholds(raw) {
@@ -141,6 +141,26 @@ export function pickVrrMode(vrrModes, fixedModes, enable, curHz) {
             best = c;
     }
     return best;
+}
+
+export function parseColormgrDisplayProfile(stdout) {
+    if (typeof stdout !== 'string' || !stdout)
+        return null;
+    const paths = [];
+    const lines = stdout.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+        const match = /^\s*Profile\s+\d+\s*:\s*(.*)$/i.exec(lines[i]);
+        if (!match)
+            continue;
+        for (const candidate of [match[1].trim(), (lines[i + 1] ?? '').trim()]) {
+            if (!candidate.includes(' ') && /\.(icc|icm)$/i.test(candidate)) {
+                if (!paths.includes(candidate))
+                    paths.push(candidate);
+                break;
+            }
+        }
+    }
+    return paths.find(p => !p.split('/').pop().toLowerCase().startsWith('edid-')) ?? paths[0] ?? null;
 }
 
 export function chooseNextInCycle(items, currentId, getId = x => x) {

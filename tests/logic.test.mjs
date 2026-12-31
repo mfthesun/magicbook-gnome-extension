@@ -10,6 +10,7 @@ import {
     luxToScreenTarget,
     nextAlsLadder,
     parseChargeThresholds,
+    parseColormgrDisplayProfile,
     parseEasyEffectsActivePreset,
     parseTimeoutSeconds,
     pickAutoRefreshRate,
@@ -53,7 +54,11 @@ test('parseTimeoutSeconds parses suffixes and rejects invalid input', () => {
     assert.equal(parseTimeoutSeconds('30s'), 30);
     assert.equal(parseTimeoutSeconds('2m'), 120);
     assert.equal(parseTimeoutSeconds('1h'), 3600);
-    assert.equal(parseTimeoutSeconds('1d'), 86400);
+    assert.equal(parseTimeoutSeconds('18h'), 64800);
+    assert.equal(parseTimeoutSeconds('65535'), 65535);
+    assert.equal(parseTimeoutSeconds('1d'), null);
+    assert.equal(parseTimeoutSeconds('19h'), null);
+    assert.equal(parseTimeoutSeconds('65536'), null);
     assert.equal(parseTimeoutSeconds('bad'), null);
     assert.equal(parseTimeoutSeconds('-5'), null);
 });
@@ -97,4 +102,48 @@ test('chooseNextInCycle wraps around', () => {
     assert.equal(chooseNextInCycle(['a', 'b', 'c'], 'c'), 'a');
     assert.equal(chooseNextInCycle(['a', 'b', 'c'], 'missing'), 'a');
     assert.equal(chooseNextInCycle([], 'a'), null);
+});
+
+test('parseColormgrDisplayProfile parses real EN colormgr output with Profile 1 + edid Profile 2', () => {
+    const out = [
+        'Object Path:   /org/freedesktop/ColorManager/devices/xrandr_Tianma',
+        'Owner:         mfthesun',
+        'Profile 1:     icc-c2832f466a3fd3418c7edbf7886a3933',
+        '               /home/mfthesun/.local/share/icc/TL160MDMP01_calibrated.icm',
+        'Profile 2:     icc-c1f29e263cd6cd1b00fe75e27573e643',
+        '               /home/mfthesun/.local/share/icc/edid-071366493d856b9f4b3656094bcbdf49.icc',
+        'Metadata:      XRANDR_name=eDP-1',
+    ].join('\n');
+    assert.equal(
+        parseColormgrDisplayProfile(out),
+        '/home/mfthesun/.local/share/icc/TL160MDMP01_calibrated.icm'
+    );
+});
+
+test('parseColormgrDisplayProfile handles EDID under Profile 2 and arbitrary numbering/spacing', () => {
+    const edidOnly = [
+        'Profile 2:icc-c1f29e263cd6cd1b00fe75e27573e643',
+        '               /home/u/.local/share/icc/edid-071366493d856b9f4b3656094bcbdf49.icc',
+    ].join('\n');
+    assert.equal(
+        parseColormgrDisplayProfile(edidOnly),
+        '/home/u/.local/share/icc/edid-071366493d856b9f4b3656094bcbdf49.icc'
+    );
+
+    const mixed = [
+        'Profile 1: edid-abc.icc',
+        'Profile 3:   icc-def',
+        '             /tmp/calibrated.icc',
+        'Profile 4:/tmp/other.icc',
+    ].join('\n');
+    assert.equal(parseColormgrDisplayProfile(mixed), '/tmp/calibrated.icc');
+    assert.equal(parseColormgrDisplayProfile('Profile 5: /tmp/same-line.icm'), '/tmp/same-line.icm');
+});
+
+test('parseColormgrDisplayProfile returns null for empty or profile-less output', () => {
+    assert.equal(parseColormgrDisplayProfile(''), null);
+    assert.equal(parseColormgrDisplayProfile(null), null);
+    assert.equal(parseColormgrDisplayProfile(undefined), null);
+    assert.equal(parseColormgrDisplayProfile('Object Path: /org/test\nType: display\n'), null);
+    assert.equal(parseColormgrDisplayProfile('Profile 1:     icc-abc\nMetadata: XRANDR_name=eDP-1\n'), null);
 });

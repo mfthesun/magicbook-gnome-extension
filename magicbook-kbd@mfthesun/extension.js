@@ -222,7 +222,7 @@ const STR = IS_RU ? {
             : `Fans: ${f1} & ${f2} RPM`;
     },
     batHealth: (pct, cycles) => cycles >= 0
-        ? `Battery health: ${pct}% · ${cycles} cycles`
+        ? `Battery health: ${pct}% · ${cycles} ${cycles === 1 ? 'cycle' : 'cycles'}`
         : `Battery health: ${pct}%`,
     preferences: 'Preferences…',
     permTitle: 'Permission denied for MagicBook sysfs',
@@ -300,6 +300,35 @@ function findBatteryName() {
             return name;
     }
     return 'BAT0';
+}
+
+function findBatChargeThresholdPaths() {
+    for (const dir of listSubdirs('/sys/class/power_supply')) {
+        const name = dir.split('/').pop();
+        if (!name || !name.startsWith('BAT'))
+            continue;
+        const startPath = `${dir}/charge_control_start_threshold`;
+        const endPath = `${dir}/charge_control_end_threshold`;
+        if (fileExists(startPath) && fileExists(endPath))
+            return {startPath, endPath};
+    }
+    return null;
+}
+
+function hasChargeThresholds() {
+    return fileExists(CHARGE_THRESH_PATH) || findBatChargeThresholdPaths() !== null;
+}
+
+function readChargeThresholds() {
+    const dkms = parseChargeThresholds(readText(CHARGE_THRESH_PATH, ''));
+    if (dkms)
+        return dkms;
+    const paths = findBatChargeThresholdPaths();
+    if (!paths)
+        return null;
+    const start = readInt(paths.startPath, NaN);
+    const end = readInt(paths.endPath, NaN);
+    return Number.isNaN(start) || Number.isNaN(end) ? null : [start, end];
 }
 
 function readBatteryHealth() {
@@ -958,6 +987,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._hwmonFans = findHwmonFans();
         this._toppingOff = false;
         this._savedThresholds = null;
+        this._savedAmbientEnabled = null;
         this._syncingBat = false;
         this._upowerClient = null;
         this._upowerDev = null;
@@ -1330,7 +1360,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     _syncBattery() {
         this._syncingBat = true;
         try {
-            const hasBat = fileExists(CHARGE_THRESH_PATH);
+            const hasBat = hasChargeThresholds();
             const showBat = hasBat && (this._settings?.get_boolean('show-battery-presets') ?? true);
             this._batSeparator.visible = showBat;
             this._batRow.item.visible = showBat;
@@ -1340,7 +1370,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 this._updateSubtitle();
                 return;
             }
-            const parsed = parseChargeThresholds(readText(CHARGE_THRESH_PATH, ''));
+            const parsed = readChargeThresholds();
             const start = parsed ? parsed[0] : NaN;
             const end = parsed ? parsed[1] : NaN;
             if (this._toppingOff && !(start === 0 && end >= 100)) {
@@ -1370,7 +1400,21 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
     _writeThresholds(start, end) {
         try {
-            writeValue(CHARGE_THRESH_PATH, `${start} ${end}`);
+            if (fileExists(CHARGE_THRESH_PATH)) {
+                writeValue(CHARGE_THRESH_PATH, `${start} ${end}`);
+                return true;
+            }
+            const paths = findBatChargeThresholdPaths();
+            if (!paths)
+                return false;
+            const curEnd = readInt(paths.endPath, 100);
+            if (end > curEnd) {
+                writeValue(paths.endPath, end);
+                writeValue(paths.startPath, start);
+            } else {
+                writeValue(paths.startPath, start);
+                writeValue(paths.endPath, end);
+            }
             return true;
         } catch {
             if (!this._permNotified) {
@@ -1419,10 +1463,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         const savedEnd = this._settings.get_int('charge-end-threshold');
         if (savedStart < 0 || savedEnd <= 0 || savedEnd > 100)
             return;
-        const raw = readText(CHARGE_THRESH_PATH, '');
-        const parts = raw.split(/\s+/).map(n => parseInt(n, 10));
-        const curStart = parts[0];
-        const curEnd = parts[1];
+        const cur = readChargeThresholds();
+        if (!cur)
+            return;
+        const [curStart, curEnd] = cur;
         if (curStart !== savedStart || curEnd !== savedEnd) {
             this._disableUpowerChargeThreshold(() => {
                 this._writeThresholds(savedStart, savedEnd);
@@ -1445,12 +1489,11 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     }
 
     _cycleBatteryPreset() {
-        if (!fileExists(CHARGE_THRESH_PATH))
+        const cur = readChargeThresholds();
+        if (!cur)
             return;
-        const raw = readText(CHARGE_THRESH_PATH, '');
-        const parts = raw.split(/\s+/).map(n => parseInt(n, 10));
         const presets = this._getBatteryPresets();
-        const idx = presets.findIndex(p => p.start === parts[0] && p.end === parts[1]);
+        const idx = presets.findIndex(p => p.start === cur[0] && p.end === cur[1]);
         const next = presets[(idx + 1) % presets.length];
         this._setBatteryPreset(next);
     }
@@ -1464,7 +1507,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._cycleRefreshRate();
             break;
         case 'toggle-top-off':
-            if (fileExists(CHARGE_THRESH_PATH))
+            if (hasChargeThresholds())
                 this._setTopOff(!this._toppingOff);
             break;
         case 'toggle-auto-brightness':
@@ -1523,10 +1566,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             return;
         const savedStart = this._settings.get_int('top-off-saved-start');
         const savedEnd = this._settings.get_int('top-off-saved-end');
-        const raw = readText(CHARGE_THRESH_PATH, '');
-        const parts = raw.split(/\s+/).map(n => parseInt(n, 10));
-        const curStart = parts[0];
-        const curEnd = parts[1];
+        const cur = readChargeThresholds() ?? [];
+        const [curStart, curEnd] = cur;
         if (savedStart >= 0 && savedEnd > 0 && savedEnd <= 100 &&
             curStart === 0 && curEnd >= 100) {
             this._savedThresholds = [savedStart, savedEnd];
@@ -1573,27 +1614,29 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
 
     _setTopOff(enable) {
         if (enable) {
-            const raw = readText(CHARGE_THRESH_PATH, '');
-            const parts = raw.split(/\s+/).map(n => parseInt(n, 10));
-            const start = parts[0];
-            const end = parts[1];
-            if (Number.isNaN(start) || Number.isNaN(end) || (start === 0 && end >= 100)) {
+            const cur = readChargeThresholds();
+            if (!cur || (cur[0] === 0 && cur[1] >= 100)) {
                 this._toppingOff = false;
                 this._syncBattery();
                 return;
             }
+            const [start, end] = cur;
             this._savedThresholds = [start, end];
-            if (!this._writeThresholds(0, 100)) {
-                this._savedThresholds = null;
-                this._toppingOff = false;
+            this._disableUpowerChargeThreshold(() => {
+                if (this._destroyed)
+                    return;
+                if (!this._writeThresholds(0, 100)) {
+                    this._savedThresholds = null;
+                    this._toppingOff = false;
+                    this._syncBattery();
+                    return;
+                }
+                this._toppingOff = true;
+                this._saveTopOffState(true, start, end);
+                this._startTopOffWatch();
+                showOsd('battery-full-charging-symbolic', STR.osdTopOffOn, this._settings);
                 this._syncBattery();
-                return;
-            }
-            this._toppingOff = true;
-            this._saveTopOffState(true, start, end);
-            this._startTopOffWatch();
-            showOsd('battery-full-charging-symbolic', STR.osdTopOffOn, this._settings);
-            this._syncBattery();
+            });
         } else {
             this._stopTopOffWatch();
             this._toppingOff = false;
@@ -1629,7 +1672,10 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 } catch {
                     this._displayState = null;
                     this._rateSeparator.visible = false;
-                    this._rateSection.actor.visible = false;
+                    this._rateRow.item.visible = false;
+                    this._vrrItem.visible = false;
+                    this._colorModeSeparator.visible = false;
+                    this._colorModeRow.item.visible = false;
                 }
             }
         );
@@ -1978,6 +2024,8 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
     _disableGnomeAmbient() {
         try {
             const powerSettings = new Gio.Settings({schema_id: 'org.gnome.settings-daemon.plugins.power'});
+            if (this._savedAmbientEnabled === null)
+                this._savedAmbientEnabled = powerSettings.get_boolean('ambient-enabled');
             if (powerSettings.get_boolean('ambient-enabled'))
                 powerSettings.set_boolean('ambient-enabled', false);
         } catch {
@@ -1985,8 +2033,22 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         }
     }
 
+    _restoreGnomeAmbient() {
+        if (this._savedAmbientEnabled === null)
+            return;
+        const saved = this._savedAmbientEnabled;
+        this._savedAmbientEnabled = null;
+        try {
+            const powerSettings = new Gio.Settings({schema_id: 'org.gnome.settings-daemon.plugins.power'});
+            powerSettings.set_boolean('ambient-enabled', saved);
+        } catch {
+            // Ignore if schema is unavailable
+        }
+    }
+
     _stopScreenAutoBrightness() {
         this._screenAlsEnabled = false;
+        this._restoreGnomeAmbient();
         if (this._screenAlsTimerId) {
             GLib.source_remove(this._screenAlsTimerId);
             this._screenAlsTimerId = 0;
@@ -2143,6 +2205,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             this._monitorsChangedId = 0;
         }
         this._stopScreenAutoBrightness();
+        this._restoreGnomeAmbient();
         this._stopFanTimer();
         this._stopTopOffWatch();
         super.destroy();
@@ -2172,7 +2235,8 @@ class MagicBookIndicator extends QuickSettings.SystemIndicator {
 
 export default class MagicBookKbdExtension extends Extension {
     _applyBuiltinHidden() {
-        const hide = this._settings?.get_boolean('hide-builtin-kbd-toggle') ?? true;
+        const canHide = fileExists(BRIGHTNESS_PATH) &&
+            (this._settings?.get_boolean('hide-builtin-kbd-toggle') ?? true);
         for (const {item, id} of this._hiddenBuiltins ?? []) {
             if (id) {
                 item.disconnect(id);
@@ -2181,10 +2245,11 @@ export default class MagicBookKbdExtension extends Extension {
         this._hiddenBuiltins = [];
         const builtinItems = Main.panel.statusArea.quickSettings?._backlight?.quickSettingsItems ?? [];
         for (const item of builtinItems) {
-            if (hide) {
+            if (canHide) {
                 item.visible = false;
                 const id = item.connect('notify::visible', () => {
-                    if (item.visible && (this._settings?.get_boolean('hide-builtin-kbd-toggle') ?? true))
+                    if (item.visible && fileExists(BRIGHTNESS_PATH) &&
+                        (this._settings?.get_boolean('hide-builtin-kbd-toggle') ?? true))
                         item.visible = false;
                 });
                 this._hiddenBuiltins.push({item, id});
@@ -2243,13 +2308,14 @@ export default class MagicBookKbdExtension extends Extension {
 
         if (typeof Main.osdWindowManager.showAll === 'function') {
             this._origShowAll = Main.osdWindowManager.showAll;
-            Main.osdWindowManager.showAll = (icon, label, level, maxLevel) => {
+            Main.osdWindowManager.showAll = (...args) => {
+                const [icon, label, level] = args;
                 const iconStr = icon?.to_string?.() ?? '';
                 if ((this._settings?.get_boolean('suppress-builtin-kbd-osd') ?? true) &&
                     iconStr.includes('keyboard-brightness') && !label &&
                     level !== undefined && level !== null)
                     return;
-                return this._origShowAll.call(Main.osdWindowManager, icon, label, level, maxLevel);
+                return this._origShowAll.apply(Main.osdWindowManager, args);
             };
         }
     }

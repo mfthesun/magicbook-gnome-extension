@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXT_DIR = path.resolve(__dirname, '../magicbook-kbd@mfthesun');
@@ -51,10 +52,19 @@ class MockSignals {
     }
 }
 
+const SCHEMA_DEFAULTS = {};
+for (const m of schemaSrc.matchAll(/<key\s+name="([^"]+)"\s+type="([^"]+)">([\s\S]*?)<\/key>/g)) {
+    const def = m[3].match(/<default>([^<]*)<\/default>/)?.[1].trim() ?? '';
+    SCHEMA_DEFAULTS[m[1]] = m[2] === 'b' ? def === 'true'
+        : m[2] === 'i' ? parseInt(def, 10)
+        : def.replace(/^'|'$/g, '');
+}
+
 class MockSettings extends MockSignals {
     constructor(values = {}) {
         super();
         this._values = {
+            ...SCHEMA_DEFAULTS,
             'show-kbd-tile': true,
             'show-laptop-tile': true,
             'swap-tiles': false,
@@ -129,6 +139,8 @@ function makeEnv({hasOrientation = true} = {}) {
     const osdCalls = [];
     const notifications = [];
     const files = new Map();
+    const writeLog = [];
+    const gnomePower = {'ambient-enabled': true};
     const readOnlyFiles = new Set();
     const dirEntries = new Map();
     const dbusSubs = new Map();
@@ -224,6 +236,8 @@ function makeEnv({hasOrientation = true} = {}) {
 
     const mocks = {
         files,
+        writeLog,
+        gnomePower,
         readOnlyFiles,
         dirEntries,
         osdCalls,
@@ -300,7 +314,9 @@ function makeEnv({hasOrientation = true} = {}) {
                     replace_contents: data => {
                         if (readOnlyFiles.has(p))
                             throw new Error(`EACCES: ${p}`);
-                        files.set(p, new TextDecoder().decode(data).trim());
+                        const text = new TextDecoder().decode(data).trim();
+                        files.set(p, text);
+                        writeLog.push({path: p, value: text});
                     },
                 }),
             },
@@ -309,7 +325,7 @@ function makeEnv({hasOrientation = true} = {}) {
                     call: (bus, obj, iface, method, params, _rt, _fl, _to, _canc, cb) => {
                         systemDbusCalls.push({bus, obj, iface, method, params, cb});
                     },
-                    call_finish: () => { throw new Error('unused'); },
+                    call_finish: () => ({deepUnpack: () => []}),
                     signal_subscribe: () => {
                         const id = nextSubId++;
                         dbusSubs.set(id, true);
@@ -331,8 +347,8 @@ function makeEnv({hasOrientation = true} = {}) {
                 },
             },
             Settings: class {
-                get_boolean() { return false; }
-                set_boolean() {}
+                get_boolean(k) { return Boolean(gnomePower[k]); }
+                set_boolean(k, v) { gnomePower[k] = Boolean(v); }
             },
         },
         GLib: {
@@ -502,9 +518,8 @@ function rewriteImports(src) {
         .replace(/import \{Extension\} from 'resource:\/\/\/org\/gnome\/shell\/extensions\/extension\.js';/, 'const {Extension} = globalThis.__mbMocks;');
 }
 
-// Stage temporary rewritten modules inside tests/.tmp (deleted on process exit)
-const tmpDir = path.join(__dirname, '.tmp-test-mods');
-fs.mkdirSync(tmpDir, {recursive: true});
+// Stage temporary rewritten modules in os.tmpdir() (deleted on process exit)
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'magicbook-kbd-test-'));
 fs.copyFileSync(path.join(EXT_DIR, 'logic.js'), path.join(tmpDir, 'logic.js'));
 fs.writeFileSync(path.join(tmpDir, 'box.js'), rewriteImports(boxSrc), 'utf8');
 fs.writeFileSync(
@@ -517,8 +532,8 @@ process.on('exit', () => fs.rmSync(tmpDir, {recursive: true, force: true}));
 async function loadModules(mocks) {
     globalThis.__mbMocks = mocks;
     const tag = `?t=${Math.random()}`;
-    const boxMod = await import(`./.tmp-test-mods/box.js${tag}`);
-    const extMod = await import(`./.tmp-test-mods/extension.mjs${tag}`);
+    const boxMod = await import(`${pathToFileURL(path.join(tmpDir, 'box.js')).href}${tag}`);
+    const extMod = await import(`${pathToFileURL(path.join(tmpDir, 'extension.mjs')).href}${tag}`);
     return {boxMod, extMod};
 }
 
@@ -535,6 +550,15 @@ test('schema, prefs.js, extension.js, and stylesheet.css stay consistent', () =>
     for (const m of schemaSrc.matchAll(/<key\s+name="([^"]+)"\s+type="([^"]+)"/g))
         schemaKeys.set(m[1], m[2]);
     assert.equal(schemaKeys.size, 53);
+    assert.deepEqual(Object.keys(SCHEMA_DEFAULTS).sort(), [...schemaKeys.keys()].sort());
+    const probeSettings = new MockSettings();
+    for (const key of schemaKeys.keys())
+        assert.notEqual(probeSettings.get_string(key), 'undefined', key);
+    for (const key of [
+        'kbd-lmb-action', 'kbd-rmb-action', 'kbd-mmb-action',
+        'laptop-lmb-action', 'laptop-rmb-action', 'laptop-mmb-action',
+    ])
+        assert.equal(probeSettings.get_string(key), SCHEMA_DEFAULTS[key]);
 
     const resetBlock = prefsSrc.match(/const RESET_KEYS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(resetBlock);
@@ -801,6 +825,35 @@ test('MagicBookControlToggle pill rows, telemetry, camera, audio, ALS, VRR, colo
     assert.equal(m.settings.listenerCount(), 0);
 });
 
+test('_syncDisplay DBus error callback hides all display items without TypeError', async () => {
+    const m = makeEnv();
+    const {extMod} = await loadModules(m);
+    const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
+
+    ctrl._rateSeparator.visible = true;
+    ctrl._rateRow.item.visible = true;
+    ctrl._vrrItem.visible = true;
+    ctrl._colorModeSeparator.visible = true;
+    ctrl._colorModeRow.item.visible = true;
+    ctrl._displayState = {serial: 1};
+
+    m.Gio.DBus.session.call_finish = () => { throw new Error('DBus error'); };
+    m.sessionDbusCalls.length = 0;
+    ctrl._syncDisplay();
+    const req = m.sessionDbusCalls.find(c => c.method === 'GetCurrentState');
+    assert.ok(req, 'GetCurrentState request issued');
+    assert.doesNotThrow(() => req.cb({}, {}));
+    assert.equal(ctrl._displayState, null);
+    assert.equal(ctrl._rateSeparator.visible, false);
+    assert.equal(ctrl._rateRow.item.visible, false);
+    assert.equal(ctrl._vrrItem.visible, false);
+    assert.equal(ctrl._colorModeSeparator.visible, false);
+    assert.equal(ctrl._colorModeRow.item.visible, false);
+
+    ctrl.destroy();
+    assert.equal(m.timers.size, 0);
+});
+
 test('MagicBookKbdExtension AC OSD, weak charger, auto power-profile, cleanup', async () => {
     const m = makeEnv();
     const {extMod} = await loadModules(m);
@@ -838,4 +891,177 @@ test('MagicBookKbdExtension AC OSD, weak charger, auto power-profile, cleanup', 
     assert.equal(m.settings.listenerCount(), 0);
     assert.equal(m.timers.size, 0);
     assert.equal(m.dbusSubs.size, 0);
+});
+
+test("'clicked' routes LMB/RMB/MMB and custom _runAction mappings on both tiles", async () => {
+    const m = makeEnv();
+    const ledDir = '/sys/class/leds/platform::kbd_backlight';
+    const fnPath = '/sys/devices/platform/huawei-wmi/fn_lock_state';
+    m.files.set(`${ledDir}/brightness`, '1');
+    m.files.set(`${ledDir}/max_brightness`, '2');
+    m.files.set(`${ledDir}/stop_timeout`, '15');
+    m.files.set(fnPath, '0');
+    m.files.set('/sys/devices/platform/huawei-wmi/charge_control_thresholds', '40 70');
+
+    const {extMod} = await loadModules(m);
+    const kbd = new extMod.MagicBookKbdToggle(m.settings);
+
+    kbd.emit('clicked', 1);
+    assert.equal(m.files.get(`${ledDir}/brightness`), '2');
+
+    kbd.emit('clicked', 3);
+    assert.equal(m.files.get(`${ledDir}/stop_timeout`), '30');
+
+    kbd.emit('clicked', 2);
+    assert.equal(m.files.get(fnPath), '1');
+
+    m.settings.set_string('kbd-lmb-action', 'toggle-power');
+    kbd.emit('clicked', 1);
+    assert.equal(m.files.get(`${ledDir}/brightness`), '0');
+
+    m.settings.set_string('kbd-mmb-action', 'toggle-num-lock');
+    const keyEventsBefore = m.virtualKeyEvents.length;
+    kbd.emit('clicked', 2);
+    assert.equal(m.virtualKeyEvents.length - keyEventsBefore, 2);
+
+    m.settings.set_string('kbd-mmb-action', 'none');
+    kbd.emit('clicked', 2);
+    assert.equal(m.virtualKeyEvents.length - keyEventsBefore, 2);
+    kbd.destroy();
+
+    const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
+    const calls = {battery: 0, rate: 0, topOff: 0};
+    ctrl._cycleBatteryPreset = () => { calls.battery++; };
+    ctrl._cycleRefreshRate = () => { calls.rate++; };
+    ctrl._setTopOff = () => { calls.topOff++; };
+
+    ctrl.emit('clicked', 1);
+    ctrl.emit('clicked', 3);
+    ctrl.emit('clicked', 2);
+    assert.deepEqual(calls, {battery: 1, rate: 1, topOff: 1});
+
+    m.settings.set_string('laptop-lmb-action', 'cycle-rate');
+    ctrl.emit('clicked', 1);
+    assert.deepEqual(calls, {battery: 1, rate: 2, topOff: 1});
+
+    m.settings.set_string('laptop-rmb-action', 'none');
+    ctrl.emit('clicked', 3);
+    assert.deepEqual(calls, {battery: 1, rate: 2, topOff: 1});
+
+    ctrl.destroy();
+});
+
+test('battery thresholds fall back to power_supply/BAT* with safe write order and UPower disable', async () => {
+    const m = makeEnv();
+    m.dirEntries.set('/sys/class/power_supply', ['BAT0']);
+    const bat = '/sys/class/power_supply/BAT0';
+    const startP = `${bat}/charge_control_start_threshold`;
+    const endP = `${bat}/charge_control_end_threshold`;
+    m.files.set(startP, '40');
+    m.files.set(endP, '70');
+
+    const {extMod} = await loadModules(m);
+    const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
+
+    assert.equal(ctrl._batRow.item.visible, true);
+    assert.equal(ctrl._batRow.getButton('40-70').checked, true);
+
+    m.writeLog.length = 0;
+    assert.equal(ctrl._writeThresholds(0, 100), true);
+    assert.deepEqual(m.writeLog.map(w => [w.path, w.value]), [[endP, '100'], [startP, '0']]);
+    assert.equal(m.files.get(startP), '0');
+    assert.equal(m.files.get(endP), '100');
+
+    m.writeLog.length = 0;
+    assert.equal(ctrl._writeThresholds(40, 70), true);
+    assert.deepEqual(m.writeLog.map(w => [w.path, w.value]), [[startP, '40'], [endP, '70']]);
+
+    m.systemDbusCalls.length = 0;
+    m.osdCalls.length = 0;
+    ctrl._setTopOff(true);
+    const upowerReq = m.systemDbusCalls.find(c => c.method === 'EnableChargeThreshold');
+    assert.ok(upowerReq, 'UPower EnableChargeThreshold called before top-off write');
+    assert.equal(upowerReq.params.val[0], false);
+    assert.equal(m.files.get(endP), '70');
+    upowerReq.cb(null, null);
+    assert.equal(m.files.get(startP), '0');
+    assert.equal(m.files.get(endP), '100');
+    assert.equal(ctrl._toppingOff, true);
+    assert.equal(m.settings.get_boolean('top-off-active'), true);
+
+    ctrl._setTopOff(false);
+    assert.equal(m.files.get(startP), '40');
+    assert.equal(m.files.get(endP), '70');
+    assert.equal(ctrl._toppingOff, false);
+    ctrl.destroy();
+});
+
+test('ambient-enabled is saved once and restored on toggle-off and destroy', async () => {
+    const m = makeEnv();
+    const rawPath = '/sys/bus/iio/devices/iio:device0/in_illuminance_raw';
+    m.files.set(rawPath, '200');
+
+    const {extMod} = await loadModules(m);
+    const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
+    ctrl._alsSensor = {rawPath, scale: 1.0, offset: 0.0};
+
+    ctrl._setScreenAutoBrightness(true, false);
+    assert.equal(m.gnomePower['ambient-enabled'], false);
+    ctrl._disableGnomeAmbient();
+    ctrl._setScreenAutoBrightness(false, true);
+    assert.equal(m.gnomePower['ambient-enabled'], true);
+
+    ctrl._setScreenAutoBrightness(true, false);
+    assert.equal(m.gnomePower['ambient-enabled'], false);
+    ctrl.destroy();
+    assert.equal(m.gnomePower['ambient-enabled'], true);
+
+    m.gnomePower['ambient-enabled'] = false;
+    const ctrl2 = new extMod.MagicBookControlToggle(m.settings, null);
+    ctrl2._alsSensor = {rawPath, scale: 1.0, offset: 0.0};
+    ctrl2._setScreenAutoBrightness(true, false);
+    assert.equal(m.gnomePower['ambient-enabled'], false);
+    ctrl2._stopScreenAutoBrightness();
+    assert.equal(m.gnomePower['ambient-enabled'], false);
+    ctrl2.destroy();
+});
+
+test('_applyBuiltinHidden hides GNOME tile only when own LED tile exists and showAll forwards args', async () => {
+    const m = makeEnv();
+    const builtin = Object.assign(new MockSignals(), {visible: true});
+    m.Main.panel.statusArea.quickSettings._backlight.quickSettingsItems = [builtin];
+
+    const forwarded = [];
+    m.Main.osdWindowManager.showAll = (...args) => forwarded.push(args);
+
+    const {extMod} = await loadModules(m);
+    const ext = new extMod.default();
+    ext.enable();
+
+    assert.equal(builtin.visible, true);
+
+    const brightnessP = '/sys/class/leds/platform::kbd_backlight/brightness';
+    m.files.set(brightnessP, '1');
+    ext._applyBuiltinHidden();
+    assert.equal(builtin.visible, false);
+
+    builtin.visible = true;
+    builtin.emit('notify::visible');
+    assert.equal(builtin.visible, false);
+
+    m.files.delete(brightnessP);
+    ext._applyBuiltinHidden();
+    assert.equal(builtin.visible, true);
+
+    m.files.set(brightnessP, '1');
+    ext._applyBuiltinHidden();
+    assert.equal(builtin.visible, false);
+
+    const icon = {to_string: () => 'audio-volume-high-symbolic'};
+    m.Main.osdWindowManager.showAll(icon, 'Vol', 3, 10, 'extra');
+    assert.equal(forwarded.length, 1);
+    assert.deepEqual(forwarded[0], [icon, 'Vol', 3, 10, 'extra']);
+
+    ext.disable();
+    assert.equal(builtin.visible, true);
 });
