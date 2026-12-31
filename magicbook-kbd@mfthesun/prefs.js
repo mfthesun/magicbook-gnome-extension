@@ -7,7 +7,7 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {parseColormgrDisplayProfile} from './logic.js';
+import {collectRefreshRates, parseColormgrDisplayProfile} from './logic.js';
 
 const IS_RU = GLib.get_language_names().some(l => l.startsWith('ru'));
 
@@ -352,7 +352,7 @@ function addCombo(group, settings, key, title, options) {
     return row;
 }
 
-function addIntCombo(group, settings, key, title, options) {
+export function addIntCombo(group, settings, key, title, options) {
     const model = new Gtk.StringList();
     for (const [, label] of options)
         model.append(label);
@@ -379,10 +379,23 @@ function addIntCombo(group, settings, key, title, options) {
         if (entry && settings.get_int(key) !== entry[0])
             settings.set_int(key, entry[0]);
     });
+    const setOptions = nextOptions => {
+        syncing = true;
+        try {
+            options = nextOptions;
+            const nextModel = new Gtk.StringList();
+            for (const [, label] of options)
+                nextModel.append(label);
+            row.model = nextModel;
+            syncFromSettings();
+        } finally {
+            syncing = false;
+        }
+    };
     const sigId = settings.connect(`changed::${key}`, syncFromSettings);
     row.connect('destroy', () => settings.disconnect(sigId));
     group.add(row);
-    return row;
+    return {row, setOptions};
 }
 
 function addSpin(group, settings, key, title, min, max, step = 1) {
@@ -653,6 +666,7 @@ export default class MagicBookPreferences extends ExtensionPreferences {
             title: T.pageBehavior,
             icon_name: 'preferences-system-symbolic',
         });
+        const diagCancellable = new Gio.Cancellable();
 
         const restoreGroup = new Adw.PreferencesGroup({title: T.groupKbdRestore});
         addSwitch(restoreGroup, settings, 'kbd-skip-auto-in-cycle', T.skipAutoCycle);
@@ -668,10 +682,32 @@ export default class MagicBookPreferences extends ExtensionPreferences {
 
         const powerAutoGroup = new Adw.PreferencesGroup({title: T.groupPowerAuto});
         addSwitch(powerAutoGroup, settings, 'auto-refresh-rate-on-power', T.autoRatePower);
-        const acRateRow = addIntCombo(powerAutoGroup, settings, 'ac-refresh-rate', T.acRate, AC_RATE_OPTIONS);
-        const batRateRow = addIntCombo(powerAutoGroup, settings, 'battery-refresh-rate', T.batRate, BAT_RATE_OPTIONS);
+        const acRate = addIntCombo(powerAutoGroup, settings, 'ac-refresh-rate', T.acRate, AC_RATE_OPTIONS);
+        const batRate = addIntCombo(powerAutoGroup, settings, 'battery-refresh-rate', T.batRate, BAT_RATE_OPTIONS);
+        const acRateRow = acRate.row;
+        const batRateRow = batRate.row;
         settings.bind('auto-refresh-rate-on-power', acRateRow, 'sensitive', Gio.SettingsBindFlags.GET);
         settings.bind('auto-refresh-rate-on-power', batRateRow, 'sensitive', Gio.SettingsBindFlags.GET);
+        Gio.DBus.session.call(
+            'org.gnome.Mutter.DisplayConfig',
+            '/org/gnome/Mutter/DisplayConfig',
+            'org.gnome.Mutter.DisplayConfig',
+            'GetCurrentState',
+            null, null, Gio.DBusCallFlags.NONE, -1, diagCancellable,
+            (_conn, res) => {
+                try {
+                    const reply = Gio.DBus.session.call_finish(res);
+                    const [, monitors] = reply.deepUnpack();
+                    const rates = collectRefreshRates(monitors);
+                    if (rates.length) {
+                        acRate.setOptions([[0, T.rateAutoMax], ...[...rates].reverse().map(hz => [hz, T.hzOpt(hz)])]);
+                        batRate.setOptions([[0, T.rateAutoMin], ...rates.map(hz => [hz, T.hzOpt(hz)])]);
+                    }
+                } catch {
+                    // Keep the static options when DisplayConfig is unavailable
+                }
+            }
+        );
         addSwitch(powerAutoGroup, settings, 'auto-power-profile-on-power', T.autoProfilePower);
         const supportedProfiles = readSupportedPowerProfiles();
         const acProfileOpts = filterProfileOptions(AC_PROFILE_OPTIONS, supportedProfiles, settings.get_string('ac-power-profile'));
@@ -763,7 +799,6 @@ export default class MagicBookPreferences extends ExtensionPreferences {
             visible: false,
         });
         diagHelper.row.add_suffix(startHelperBtn);
-        const diagCancellable = new Gio.Cancellable();
         window.connect('close-request', () => {
             diagCancellable.cancel();
             return false;
@@ -881,10 +916,8 @@ export default class MagicBookPreferences extends ExtensionPreferences {
 
         applyUdevBtn.connect('clicked', () => {
             runPkexec([
-                '/usr/bin/udevadm', 'trigger',
-                '--subsystem-match=leds',
-                '--subsystem-match=platform',
-                '--subsystem-match=usb',
+                '/usr/bin/sh', '-c',
+                'udevadm control --reload-rules && udevadm trigger --subsystem-match=leds --subsystem-match=platform --subsystem-match=usb',
             ], applyUdevBtn);
         });
         startHelperBtn.connect('clicked', () => {

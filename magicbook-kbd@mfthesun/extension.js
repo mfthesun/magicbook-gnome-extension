@@ -2353,10 +2353,29 @@ export default class MagicBookKbdExtension extends Extension {
     }
 
     _watchOsdFile(path) {
+        const scheduleRetry = () => {
+            if (this._osdMonitors.some(mon => mon.path === path))
+                return;
+            const retry = {path};
+            retry.id = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+                this._osdMonitors = this._osdMonitors.filter(mon => mon !== retry);
+                this._watchOsdFile(path);
+                return GLib.SOURCE_REMOVE;
+            });
+            retry.cancel = () => GLib.source_remove(retry.id);
+            this._osdMonitors.push(retry);
+        };
+        if (this._osdMonitors.some(mon => mon.path === path))
+            return;
+        if (!fileExists(path)) {
+            scheduleRetry();
+            return;
+        }
         let lastTs = readText(path, '').split('\t')[2] ?? '';
         try {
             const file = Gio.File.new_for_path(path);
             const mon = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            mon.path = path;
             mon.connect('changed', () => {
                 const [icon, label, ts] = readText(path, '').split('\t');
                 if (icon && label && ts && ts !== lastTs) {
@@ -2366,7 +2385,7 @@ export default class MagicBookKbdExtension extends Extension {
             });
             this._osdMonitors.push(mon);
         } catch {
-            // File may not exist if corresponding daemon is not running
+            scheduleRetry();
         }
     }
 

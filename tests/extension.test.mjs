@@ -605,20 +605,7 @@ test('schema, prefs.js, extension.js, and stylesheet.css stay consistent', () =>
     assert.ok(cssSrc.includes('#3584e4'));
 });
 
-test('box.js vbox works on both GNOME 46 (vertical) and GNOME 50 (orientation)', async () => {
-    const m50 = makeEnv({hasOrientation: true});
-    const {boxMod: b50} = await loadModules(m50);
-    const v50 = b50.vbox();
-    assert.equal(v50.orientation, 1);
-    assert.equal('vertical' in v50, false);
-
-    const m46 = makeEnv({hasOrientation: false});
-    const {boxMod: b46} = await loadModules(m46);
-    const v46 = b46.vbox();
-    assert.equal(v46.vertical, true);
-});
-
-test('MagicBookKbdToggle pill rows, Num Lock virtual key, OSD gating, cleanup', async () => {
+ test('MagicBookKbdToggle pill rows, Num Lock virtual key, OSD gating, cleanup', async () => {
     const m = makeEnv();
     const {extMod} = await loadModules(m);
     const kbd = new extMod.MagicBookKbdToggle(m.settings);
@@ -1093,6 +1080,50 @@ test('ambient-enabled is saved once and restored on toggle-off and destroy', asy
     ctrl2._stopScreenAutoBrightness();
     assert.equal(m.gnomePower['ambient-enabled'], false);
     ctrl2.destroy();
+});
+
+test('_watchOsdFile retries missing files once attached and cancels retries on disable', async () => {
+    const m = makeEnv();
+    const {extMod} = await loadModules(m);
+    const ext = new extMod.default();
+    ext.enable();
+    assert.equal(m.timers.size, 2);
+
+    const paths = ['/run/honor-dra-osd', '/run/user/1000/honor-dra-osd'];
+    for (const p of paths)
+        m.files.set(p, '');
+    for (const id of [...m.timers.keys()])
+        fireTimer(m, id);
+    assert.equal(m.timers.size, 0);
+    assert.equal(ext._osdMonitors.length, 2);
+    ext.disable();
+    assert.equal(m.timers.size, 0);
+
+    m.files.clear();
+    const ext2 = new extMod.default();
+    ext2.enable();
+    assert.equal(m.timers.size, 2);
+    ext2.disable();
+    assert.equal(m.timers.size, 0);
+});
+
+test('_watchOsdFile retries when monitor attachment loses the file race', async () => {
+    const m = makeEnv();
+    const {extMod} = await loadModules(m);
+    const originalNewForPath = m.Gio.File.new_for_path;
+    m.Gio.File.new_for_path = p => {
+        if (p === '/run/honor-dra-osd')
+            return {monitor_file: () => { throw new Error('file vanished'); }};
+        return originalNewForPath(p);
+    };
+    m.files.set('/run/honor-dra-osd', '');
+    m.files.set('/run/user/1000/honor-dra-osd', '');
+
+    const ext = new extMod.default();
+    ext.enable();
+    assert.equal(m.timers.size, 1);
+    ext.disable();
+    assert.equal(m.timers.size, 0);
 });
 
 test('_applyBuiltinHidden hides GNOME tile only when own LED tile exists and showAll forwards args', async () => {

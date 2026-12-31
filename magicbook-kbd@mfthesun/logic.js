@@ -115,6 +115,18 @@ export function computeBatteryWatts(powerNow, currentNow, voltageNow, status) {
     return {watts, status: status || ''};
 }
 
+export function collectRefreshRates(monitors) {
+    const rates = new Set();
+    for (const mon of monitors ?? []) {
+        for (const mode of mon?.[1] ?? []) {
+            const hz = Math.round(Number(mode?.[3]));
+            if (Number.isFinite(hz) && hz > 0)
+                rates.add(hz);
+        }
+    }
+    return [...rates].sort((a, b) => a - b);
+}
+
 export function pickAutoRefreshRate(candidates, onBattery, wantHz) {
     if (!Array.isArray(candidates) || candidates.length === 0)
         return null;

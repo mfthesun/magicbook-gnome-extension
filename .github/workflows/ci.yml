@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install validation tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-bin jq shellcheck
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-bin jq shellcheck gjs gir1.2-adw-1 xvfb
       - name: Validate GNOME extension JS and metadata
         run: |
           node --check magicbook-kbd@mfthesun/*.js
@@ -22,6 +22,16 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Compile GSettings schema (strict)
         run: glib-compile-schemas --strict magicbook-kbd@mfthesun/schemas
+      - name: Test preferences option updates
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path('magicbook-kbd@mfthesun/prefs.js').read_text()
+          src = src.replace("import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';", 'const ExtensionPreferences = class {};')
+          Path('/tmp/magicbook-prefs-testable.mjs').write_text(src)
+          Path('/tmp/logic.js').write_text(Path('magicbook-kbd@mfthesun/logic.js').read_text())
+          PY
+          GSETTINGS_SCHEMA_DIR="$PWD/magicbook-kbd@mfthesun/schemas" xvfb-run -a gjs -m tests/int_combo_test.gjs
       - name: Check shell scripts
         run: |
           bash -n install.sh
