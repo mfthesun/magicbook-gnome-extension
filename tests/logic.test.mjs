@@ -7,6 +7,7 @@ import {
     chooseNextInCycle,
     clamp,
     computeBatteryWatts,
+    collectRefreshRates,
     luxToScreenTarget,
     nextAlsLadder,
     parseChargeThresholds,
@@ -84,6 +85,22 @@ test('computeBatteryWatts supports power_now and current*voltage', () => {
     assert.ok(iv && Math.abs(iv.watts - 8.0) < 1e-6);
     assert.equal(computeBatteryWatts(50000, null, null, 'Charging'), null);
     assert.equal(computeBatteryWatts(null, null, null, 'Not charging'), null);
+});
+
+test('collectRefreshRates deduplicates fixed and VRR modes and sorts Hz', () => {
+    const monitors = [[
+        ['eDP-1', 'TMA', 'TL160', '0'],
+        [
+            ['3072x1920@165.001', 3072, 1920, 165.001, 1.5, [1.0], {}],
+            ['3072x1920@119.999', 3072, 1920, 119.999, 1.5, [1.0], {}],
+            ['3072x1920@119.999+vrr', 3072, 1920, 119.999, 1.5, [1.0], {'refresh-rate-mode': 'variable'}],
+            ['3072x1920@60.000', 3072, 1920, 60.000, 1.5, [1.0], {}],
+        ],
+        {},
+    ]];
+    assert.deepEqual(collectRefreshRates(monitors), [60, 120, 165]);
+    assert.deepEqual(collectRefreshRates([]), []);
+    assert.deepEqual(collectRefreshRates(null), []);
 });
 
 test('pickAutoRefreshRate and pickVrrMode choose expected modes', () => {

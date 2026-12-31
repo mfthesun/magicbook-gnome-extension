@@ -7,19 +7,6 @@ import St from 'gi://St';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 /**
- * Vertical St.BoxLayout compatible with GNOME 45–51:
- * GNOME 48 introduced `orientation` and GNOME 50 removed `vertical`.
- */
-export function vbox(params = {}) {
-    const box = new St.BoxLayout(params);
-    if ('orientation' in box)
-        box.orientation = Clutter.Orientation.VERTICAL;
-    else
-        box.vertical = true;
-    return box;
-}
-
-/**
  * Switch menu item that toggles without closing its parent Quick Settings menu.
  */
 export function staySwitch(label, active = false) {
