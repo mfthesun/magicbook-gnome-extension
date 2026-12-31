@@ -670,7 +670,11 @@ test('MagicBookControlToggle pill rows, telemetry, camera, audio, ALS, VRR, colo
     const rawPath = '/sys/bus/iio/devices/iio:device0/in_illuminance_raw';
     m.files.set(rawPath, '0');
 
-    m.dirEntries.set('/sys/class/hwmon', ['hwmon4', 'hwmon5']);
+    m.dirEntries.set('/sys/class/hwmon', ['hwmon4', 'hwmon5', 'hwmon6']);
+    m.files.set('/sys/class/hwmon/hwmon6/name', 'huawei_wmi');
+    m.files.set('/sys/class/hwmon/hwmon6/temp1_input', '28000');
+    for (const [i, value] of [4246, 4245, 4246, 4245].entries())
+        m.files.set(`/sys/class/hwmon/hwmon6/in${i}_input`, String(value));
     m.files.set('/sys/class/hwmon/hwmon5/name', 'coretemp');
     m.files.set('/sys/class/hwmon/hwmon5/temp1_label', 'Package id 0');
     m.files.set('/sys/class/hwmon/hwmon5/temp1_input', '53000');
@@ -703,8 +707,21 @@ test('MagicBookControlToggle pill rows, telemetry, camera, audio, ALS, VRR, colo
     const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
     ctrl._alsSensor = {rawPath, scale: 1.0, offset: 0.0};
 
-    // Telemetry + watts
-    assert.match(ctrl._telemetryItem.label.text, /CPU 53°C · SSD 28°C/);
+    // Telemetry + battery cells + watts
+    assert.match(ctrl._telemetryItem.label.text, /CPU 53°C · SSD 28°C · BAT 28°C/);
+    assert.equal(ctrl._cellVoltagesItem.label.text, 'Ячейки: 4.246 · 4.245 · 4.246 · 4.245 В');
+    assert.equal(ctrl._cellVoltagesItem.visible, true);
+    m.settings.set_boolean('show-battery-health', false);
+    assert.equal(ctrl._batHealthItem.visible, false);
+    assert.equal(ctrl._cellVoltagesItem.visible, false);
+    m.settings.set_boolean('show-battery-health', true);
+    assert.equal(ctrl._cellVoltagesItem.visible, true);
+    m.files.delete('/sys/class/hwmon/hwmon6/in2_input');
+    ctrl._syncBatteryHealth();
+    assert.equal(ctrl._cellVoltagesItem.visible, false);
+    m.files.set('/sys/class/hwmon/hwmon6/in2_input', '4246');
+    ctrl._syncBatteryHealth();
+    assert.equal(ctrl._cellVoltagesItem.visible, true);
     m.files.set(rawPath, '250');
     m.settings.set_boolean('show-als-lux', true);
     assert.match(ctrl._telemetryItem.label.text, /250 лк/);
@@ -823,6 +840,58 @@ test('MagicBookControlToggle pill rows, telemetry, camera, audio, ALS, VRR, colo
     ctrl.destroy();
     assert.equal(m.timers.size, 0);
     assert.equal(m.settings.listenerCount(), 0);
+});
+
+test('battery hwmon rows are hidden on an old driver without channels', async () => {
+    const m = makeEnv();
+    m.dirEntries.set('/sys/class/hwmon', ['hwmon0']);
+    m.files.set('/sys/class/hwmon/hwmon0/name', 'huawei_wmi');
+
+    const {extMod} = await loadModules(m);
+    const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
+
+    assert.doesNotThrow(() => ctrl._syncTelemetry());
+    assert.doesNotThrow(() => ctrl._syncBatteryHealth());
+    assert.equal(ctrl._cellVoltagesItem.visible, false);
+    assert.equal(ctrl._telemetryItem.label.text.includes('BAT'), false);
+    ctrl.destroy();
+});
+
+test('battery hwmon refreshes on repeated menu ticks and stops cleanly', async () => {
+    const m = makeEnv();
+    m.dirEntries.set('/sys/class/hwmon', ['hwmon0']);
+    m.files.set('/sys/class/hwmon/hwmon0/name', 'huawei_wmi');
+    m.files.set('/sys/class/hwmon/hwmon0/temp1_input', '28000');
+    for (const [i, value] of [4246, 4245, 4246, 4245].entries())
+        m.files.set(`/sys/class/hwmon/hwmon0/in${i}_input`, String(value));
+
+    const {extMod} = await loadModules(m);
+    const ctrl = new extMod.MagicBookControlToggle(m.settings, null);
+    ctrl.menu.emit('open-state-changed', true);
+    const timerId = ctrl._fanTimerId;
+    assert.equal(m.timers.get(timerId)?.ms, 2000);
+
+    m.files.set('/sys/class/hwmon/hwmon0/temp1_input', '29000');
+    m.files.set('/sys/class/hwmon/hwmon0/in0_input', '4300');
+    fireTimer(m, timerId);
+    assert.match(ctrl._telemetryItem.label.text, /BAT 29°C/);
+    assert.match(ctrl._cellVoltagesItem.label.text, /^Ячейки: 4\.300/);
+
+    m.files.delete('/sys/class/hwmon/hwmon0/in2_input');
+    fireTimer(m, timerId);
+    assert.equal(ctrl._cellVoltagesItem.visible, false);
+    m.files.set('/sys/class/hwmon/hwmon0/in2_input', '4246');
+    fireTimer(m, timerId);
+    assert.equal(ctrl._cellVoltagesItem.visible, true);
+
+    ctrl.menu.emit('open-state-changed', false);
+    assert.equal(m.timers.has(timerId), false);
+    ctrl.menu.emit('open-state-changed', true);
+    assert.notEqual(ctrl._fanTimerId, timerId);
+    assert.equal(m.timers.size, 1);
+    ctrl.menu.emit('open-state-changed', false);
+    ctrl.destroy();
+    assert.equal(m.timers.size, 0);
 });
 
 test('_syncDisplay DBus error callback hides all display items without TypeError', async () => {

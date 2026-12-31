@@ -125,6 +125,7 @@ const STR = IS_RU ? {
             ? 'Вентиляторы: выключены'
             : `Вентиляторы: ${f1} и ${f2} об/мин`;
     },
+    cellVoltages: values => `Ячейки: ${values.map(v => (v / 1000).toFixed(3)).join(' · ')} В`,
     batHealth: (pct, cycles) => {
         const mod100 = cycles % 100;
         const mod10 = cycles % 10;
@@ -221,6 +222,7 @@ const STR = IS_RU ? {
             ? 'Fans: Off'
             : `Fans: ${f1} & ${f2} RPM`;
     },
+    cellVoltages: values => `Cells: ${values.map(v => (v / 1000).toFixed(3)).join(' · ')} V`,
     batHealth: (pct, cycles) => cycles >= 0
         ? `Battery health: ${pct}% · ${cycles} ${cycles === 1 ? 'cycle' : 'cycles'}`
         : `Battery health: ${pct}%`,
@@ -412,6 +414,20 @@ function findHwmonFans() {
             if (fileExists(fan1Path))
                 return {fan1Path, fan2Path: fileExists(fan2Path) ? fan2Path : null};
         }
+    }
+    return null;
+}
+
+function findBatteryHwmon() {
+    for (const hwDir of listSubdirs('/sys/class/hwmon')) {
+        if (readText(`${hwDir}/name`, '') !== 'huawei_wmi')
+            continue;
+        const tempPath = `${hwDir}/temp1_input`;
+        const cellPaths = Array.from({length: 4}, (_, i) => `${hwDir}/in${i}_input`);
+        return {
+            tempPath: fileExists(tempPath) ? tempPath : null,
+            cellPaths: cellPaths.every(fileExists) ? cellPaths : null,
+        };
     }
     return null;
 }
@@ -985,6 +1001,7 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._fanSubText = '';
         this._fanTimerId = 0;
         this._hwmonFans = findHwmonFans();
+        this._batteryHwmon = findBatteryHwmon();
         this._toppingOff = false;
         this._savedThresholds = null;
         this._savedAmbientEnabled = null;
@@ -1082,10 +1099,13 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         this._telemetryItem = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._telemetryItem.visible = false;
         this._batHealthItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._cellVoltagesItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._cellVoltagesItem.visible = false;
         this.menu.addMenuItem(this._fanSeparator);
         this.menu.addMenuItem(this._fanItem);
         this.menu.addMenuItem(this._telemetryItem);
         this.menu.addMenuItem(this._batHealthItem);
+        this.menu.addMenuItem(this._cellVoltagesItem);
 
         // Section 4: Preferences shortcut
         this._prefsSeparator = new PopupMenu.PopupSeparatorMenuItem();
@@ -1955,6 +1975,11 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
                 if (rawSsd !== null)
                     parts.push(`SSD ${Math.round(rawSsd / 1000)}°C`);
             }
+            if (this._batteryHwmon?.tempPath) {
+                const rawBattery = readInt(this._batteryHwmon.tempPath, null);
+                if (rawBattery !== null)
+                    parts.push(`BAT ${Math.round(rawBattery / 1000)}°C`);
+            }
         }
         if ((this._settings?.get_boolean('show-als-lux') ?? false) && this._alsSensor) {
             const rawLux = readFloat(this._alsSensor.rawPath, null);
@@ -1983,12 +2008,20 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
             }
             this._batHealthItem.label.text = text;
         }
+        const cellValues = show && this._batteryHwmon?.cellPaths
+            ? this._batteryHwmon.cellPaths.map(p => readInt(p, null))
+            : null;
+        const cellsAvailable = cellValues?.every(v => v !== null) ?? false;
+        this._cellVoltagesItem.visible = cellsAvailable;
+        if (cellsAvailable)
+            this._cellVoltagesItem.label.text = STR.cellVoltages(cellValues);
         this._syncInfoSeparator();
     }
 
     _syncInfoSeparator() {
         this._fanSeparator.visible = this._fanItem.visible ||
-            this._telemetryItem.visible || this._batHealthItem.visible;
+            this._telemetryItem.visible || this._batHealthItem.visible ||
+            this._cellVoltagesItem.visible;
     }
 
     _startFanTimer() {
@@ -1999,16 +2032,15 @@ class MagicBookControlToggle extends QuickSettings.QuickMenuToggle {
         );
         const wantTelemetry = (this._settings?.get_boolean('show-temps') ?? true) ||
             (this._settings?.get_boolean('show-als-lux') ?? false);
-        const wantWatts = (this._settings?.get_boolean('show-battery-health') ?? true) &&
-            (this._settings?.get_boolean('show-power-watts') ?? true);
-        if (!wantFans && !wantTelemetry && !wantWatts)
+        const wantBatteryHealth = this._settings?.get_boolean('show-battery-health') ?? true;
+        if (!wantFans && !wantTelemetry && !wantBatteryHealth)
             return;
         this._fanTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
             if (wantFans)
                 this._syncFans();
             if (wantTelemetry)
                 this._syncTelemetry();
-            if (wantWatts)
+            if (wantBatteryHealth)
                 this._syncBatteryHealth();
             return GLib.SOURCE_CONTINUE;
         });
